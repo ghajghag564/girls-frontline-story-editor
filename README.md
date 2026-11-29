@@ -1,4 +1,4 @@
-# Girls' Frontline Story Editor
+# 少女前线2：追放剧情编辑器 · Girls’ Frontline Story Editor
 
 简体中文 · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md)
 
