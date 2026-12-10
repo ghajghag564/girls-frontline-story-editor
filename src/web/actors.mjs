@@ -3,6 +3,54 @@ import {token} from '/bootstrap.mjs';
 import {ModelMeshRenderer} from '/core/model-renderer.mjs';
 import {actorParameters,actorTransform} from '/core/actor-state.mjs';
 async function api(route,body){const response=await fetch('/api'+route,{method:body?'POST':'GET',headers:{'x-gf2-token':token,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const data=await response.json();if(!response.ok)throw new Error(data.error??t("人物计算失败"));return data;}
+
+// In the reference the skin catches the blue light while dark costume detail
+// stays dark. As the speaker dims, more of the background shows through.
+function applyCommunication(image,{x,y,width,height},amount,time,brightness,outputHeight=image.height,yOffset=0){
+ const {data,width:stride}=image;
+ const activity=Math.max(0,Math.min(1,(brightness-.45)/.55));
+ const redGain=.21+.15*activity,greenGain=.59+.13*activity;
+ const alphaBase=.38+.21*activity,alphaLight=(.10+.09*activity)/(255*Math.max(.45,brightness));
+ const colorRange=Math.max(.45,brightness);
+ const radians=2*Math.PI;
+ for(let row=y;row<y+height;row++){
+  const position=(row+yOffset+.5)*720/outputHeight-time*22;
+  const line=(.5+.5*Math.cos(radians*position/8.4))**5;
+  const band=.5+.5*Math.cos(radians*(position/124-time*.37));
+  const transmission=.94+.06*band-(.19-.08*activity)*line;
+  const lineLight=.96+.04*band+(.11+.14*(1-activity)*band)*line;
+  const end=(row*stride+x+width)*4;
+  for(let i=(row*stride+x)*4;i<end;i+=4){
+   if(!data[i+3])continue;
+   const r=data[i],g=data[i+1],b=data[i+2];
+   const light=.2126*r+.7152*g+.0722*b;
+   // Saturated yellow-green detail (for example an iris) stays visible in the projection.
+   const yellowGreen=Math.max(0,Math.min(1,(g-b-36*colorRange)/(82*colorRange)));
+   const remoteR=light*(redGain+.14*yellowGreen)+.28*(r-light);
+   const green=light*greenGain+.58*(g-light);
+   const remoteG=(green+(g-green)*.72*yellowGreen)*lineLight;
+   const remoteB=(light*.96+(.24+.62*yellowGreen)*(b-light)+4*activity)*lineLight;
+   const remoteAlpha=(alphaBase+light*alphaLight)*transmission;
+   data[i]=r+(remoteR-r)*amount;
+   data[i+1]=g+(remoteG-g)*amount;
+   data[i+2]=b+(remoteB-b)*amount;
+   data[i+3]*=1+(remoteAlpha-1)*amount;
+  }
+ }
+}
+
+function staticPortrait(ctx,image,actor,box,brightness,opacity=1){
+ const {x,y,left,top,width,height}=box;
+ ctx.save();
+ try{
+  ctx.globalAlpha=opacity;
+  ctx.filter='brightness('+brightness+')';
+  ctx.translate(x,y);
+  ctx.scale(actor.flip?-1:1,1);
+  ctx.drawImage(image,left,top,width,height);
+ }finally{ctx.restore();}
+}
+
 export class ActorRenderer {
  constructor(catalog){this.definitions=new Map(catalog.characters.map(x=>[x.id,x]));this.canvas=document.createElement('canvas');this.snapshots=new Map();this.staticImages=new Map();this.draw=this.draw.bind(this);this.draw.prepareFrame=this.prepareFrame.bind(this);this.draw.dispose=()=>this.dispose();}
  async prepareFrame(state,canvas){
@@ -23,9 +71,20 @@ export class ActorRenderer {
   }
   for(let offset=0;offset<instances.length;offset+=10)for(const snapshot of await api('/models/evaluate',{instances:instances.slice(offset,offset+10)}))this.snapshots.set(snapshot.instanceId,snapshot);
  }
- draw(ctx,actor,{w,h,brightness}){
+ draw(ctx,actor,{w,h,brightness=1,time=0}){
   const definition=this.definitions.get(actor.assetId);
-  if(definition?.source==='custom'){const image=this.staticImages.get(actor.assetId);if(!image)throw new Error(t("自定义立绘尚未加载"));const [l,t,r,b]=definition.framing.bounds,dh=h*(actor.scale??1)/(b-t),dw=dh*image.width/image.height;ctx.save();try{ctx.globalAlpha=actor.opacity??1;ctx.filter=`brightness(${brightness??1})`;ctx.translate((actor.x??.5)*w,(actor.y??1)*h);ctx.scale(actor.flip?-1:1,1);ctx.drawImage(image,-(l+r)/2*dw,-b*dh,dw,dh);}finally{ctx.restore();}return;}
+  const communication=actor.communicationAmount??Number(actor.communication===true);
+  const opacity=actor.opacity??1;
+  if(definition?.source==='custom'){
+   const image=this.staticImages.get(actor.assetId);
+   if(!image)throw new Error(t("自定义立绘尚未加载"));
+   const [l,t,r,b]=definition.framing.bounds;
+   const height=h*(actor.scale??1)/(b-t),width=height*image.width/image.height;
+   const box={x:(actor.x??.5)*w,y:(actor.y??1)*h,left:-(l+r)/2*width,top:-b*height,width,height};
+   if(communication)this.drawCommunicationPortrait(ctx,image,actor,box,{w,h,brightness,time,communication,opacity});
+   else staticPortrait(ctx,image,actor,box,brightness,opacity);
+   return;
+  }
   const snapshot=this.snapshots.get(actor.instanceId);if(!snapshot)throw new Error(t("人物帧缺失"));
   const model=this.mesh.models.get(actor.assetId);
   const transform=actorTransform(actor,definition,model.description.canvas,w,h);
@@ -53,8 +112,36 @@ export class ActorRenderer {
     target[targetPixel+2]=Math.round(source[sourcePixel+2]*255/alpha);
    }
   }
+  if(communication)applyCommunication(this.image,box,communication,time,brightness);
   this.surfaceContext.putImageData(this.image,0,0);
-  ctx.save();try{ctx.globalAlpha=actor.opacity??1;ctx.drawImage(this.surface,0,0,w,h);}finally{ctx.restore();}
+  ctx.save();try{ctx.globalAlpha=opacity;ctx.drawImage(this.surface,0,0,w,h);}finally{ctx.restore();}
+ }
+ drawCommunicationPortrait(ctx,image,actor,box,{w,h,brightness,time,communication,opacity}){
+  const canvas=this.communicationCanvas??=document.createElement('canvas');
+  const sx=ctx.canvas.width/w,sy=ctx.canvas.height/h;
+  const left=actor.flip?-box.left-box.width:box.left;
+  const {a,d,e,f}=ctx.getTransform();
+  // The stage transform may expose pixels outside the unshaken viewport.
+  const x=Math.floor(Math.max(box.x+left,-e/a)*sx);
+  const y=Math.floor(Math.max(box.y+box.top,-f/d)*sy);
+  const width=Math.ceil(Math.min(box.x+left+box.width,(ctx.canvas.width-e)/a)*sx)-x;
+  const height=Math.ceil(Math.min(box.y+box.top+box.height,(ctx.canvas.height-f)/d)*sy)-y;
+  if(width<=0||height<=0)return;
+  if(canvas.width!==width)canvas.width=width;
+  if(canvas.height!==height)canvas.height=height;
+  const surface=canvas.getContext('2d',{willReadFrequently:true});
+  surface.resetTransform();
+  surface.clearRect(0,0,width,height);
+  surface.setTransform(sx,0,0,sy,-x,-y);
+  staticPortrait(surface,image,actor,box,brightness);
+  const frame=surface.getImageData(0,0,width,height);
+  applyCommunication(frame,{x:0,y:0,width,height},communication,time,brightness,ctx.canvas.height,y);
+  surface.putImageData(frame,0,0);
+  ctx.save();
+  try{
+   ctx.globalAlpha=opacity;
+   ctx.drawImage(canvas,x/sx,y/sy,width/sx,height/sy);
+  }finally{ctx.restore();}
  }
  /** Screen-space rectangle covered by the drawn geometry, or null when it cannot be bounded. */
  screenBox(snapshot,transform,width,height){
@@ -78,5 +165,5 @@ export class ActorRenderer {
   if(x1<=x0||y1<=y0)return null;
   return {x:x0,y:y0,width:x1-x0,height:y1-y0};
  }
- dispose(){this.mesh?.dispose();this.mesh=null;this.pixels=null;this.image=null;this.surface=null;this.surfaceContext=null;this.snapshots.clear();this.staticImages.clear();}
+ dispose(){this.mesh?.dispose();this.mesh=null;this.pixels=null;this.image=null;this.surface=null;this.surfaceContext=null;this.communicationCanvas=null;this.snapshots.clear();this.staticImages.clear();}
 }

@@ -1,5 +1,6 @@
 import {StoryInterfaceRenderer} from './story-interface.mjs';
 import {stateAt,graphemes} from './timeline.mjs';
+import {drawDataFlow} from './scene-effects.mjs';
 
 const storyFonts = {
  'zh-CN': 'GF2Editor, "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif',
@@ -101,12 +102,14 @@ export class StageRenderer {
   try{
   drawBackground(previous,state.previousColor,state.previousComposition);
   ctx.save();ctx.globalAlpha=state.transitionProgress;drawBackground(next,state.color,state.composition);ctx.restore();
+  if(state.backgroundDefocus&&(previous||next))this.blurBackground(state.backgroundDefocus);
   if(state.actors.length&&!this.actorRenderer){throw new Error('人物模型尚未完成加载，无法渲染该工程');}
   for(const actor of [...state.actors].sort((a,b)=>(a.layer??0)-(b.layer??0))){
    await this.actorRenderer(ctx,actor,{state,w,h,brightness:actor.brightness,time});
   }
   }finally{ctx.restore();}
   if(state.tint!=='#ffffff'){ctx.save();try{ctx.globalCompositeOperation='multiply';ctx.fillStyle=state.tint;ctx.fillRect(0,0,w,h);}finally{ctx.restore();}}
+  if(state.dataFlow)drawDataFlow(ctx,w,h,state.dataFlow);
   if(drawSubtitles){
    if(theater)this.drawTheaterText(ctx,state,w,h,showCompleteText,subtitles.colors,fontFamily);
    else this.drawText(ctx,state,w,h,showCompleteText,fontFamily);
@@ -114,6 +117,26 @@ export class StageRenderer {
   }
   if(drawWatermark){ctx.save();ctx.font='500 16px '+fontFamily;ctx.fillStyle='rgba(255,255,255,.7)';ctx.textAlign='right';ctx.textBaseline='top';ctx.shadowColor='rgba(0,0,0,.7)';ctx.shadowBlur=2;ctx.fillText(watermark.text,w-28,24,w-56);ctx.restore();}
   return state;
+  }finally{ctx.restore();}
+ }
+ blurBackground(amount){
+  const {canvas,context:ctx}=this,{width,height}=canvas;
+  const radius=6*height/720,padding=Math.ceil(3*radius);
+  const surface=this.defocusSurface??=new OffscreenCanvas(1,1);
+  if(surface.width!==width+2*padding)surface.width=width+2*padding;
+  if(surface.height!==height+2*padding)surface.height=height+2*padding;
+  const layer=surface.getContext('2d',{alpha:false});
+  // Extend the visible edge pixels so the blur can sample them without dark seams.
+  const spans=size=>[[0,1,0,padding],[0,size,padding,size],[size-1,1,padding+size,padding]];
+  const rows=spans(height);
+  for(const [sx,sw,dx,dw] of spans(width)){
+   for(const [sy,sh,dy,dh] of rows)layer.drawImage(canvas,sx,sy,sw,sh,dx,dy,dw,dh);
+  }
+  ctx.save();
+  try{
+   ctx.resetTransform();
+   ctx.filter='blur('+(radius*amount)+'px)';
+   ctx.drawImage(surface,-padding,-padding);
   }finally{ctx.restore();}
  }
  drawText(ctx,state,w,h,showCompleteText,fontFamily){
@@ -191,5 +214,5 @@ export class StageRenderer {
   const key=ctx.font+'|'+width+'|'+text,cached=this.wrapCache.get(key);if(cached)return cached;
   const lines=wrapText(ctx,text,width);if(this.wrapCache.size>=64)this.wrapCache.clear();this.wrapCache.set(key,lines);return lines;
  }
- dispose(){this.interfaceRenderer?.dispose?.();this.actorRenderer?.dispose?.();this.videoFrames?.dispose();for(const image of this.images.values())image.close?.();this.images.clear();this.wrapCache.clear();}
+ dispose(){this.interfaceRenderer?.dispose?.();this.actorRenderer?.dispose?.();this.videoFrames?.dispose();this.defocusSurface=null;for(const image of this.images.values())image.close?.();this.images.clear();this.wrapCache.clear();}
 }

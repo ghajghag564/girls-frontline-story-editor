@@ -2,11 +2,47 @@ import {IMAGE_LIMITS} from '../core/custom-images.mjs';
 import {verifyProjectImages} from './custom-images.mjs';
 import fs from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import {constants as bufferLimits} from 'node:buffer';
 import {SafeDirectory} from './safe-files.mjs';
 import {validateProject} from '../core/project.mjs';
 const projectIdPattern=/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/;
 const validId=id=>{if(typeof id!=='string'||!projectIdPattern.test(id))throw new Error('工程编号无效');return id;};
 const recoveryMarker='.deleting-recovery.json';
+const maxRecordBytes=IMAGE_LIMITS.projectBytes+4096;
+// Legacy JSON.stringify output has at most MAX_STRING_LENGTH code units.
+// Indentation adds ASCII bytes. Multibyte text is already covered by maxRecordBytes.
+const maxLegacyRecordBytes=bufferLimits.MAX_STRING_LENGTH+maxRecordBytes;
+const recordBudgetError=()=>new Error('工程记录超过48 MB预算');
+const jsonWhitespace=byte=>byte===32||byte===9||byte===10||byte===13;
+const jsonPunctuation=byte=>byte===44||byte===58||byte===91||byte===93||byte===123||byte===125;
+
+// Older saves were indented. Remove formatting while streaming so an oversized
+// legacy file does not require accepting an oversized project or reading it all into memory.
+async function readLegacyRecord(file){
+ const chunks=[];
+ let totalBytes=0,compactBytes=0,inString=false,escaped=false,pendingSpace=false,previous;
+ for await(const chunk of file.createReadStream({autoClose:false})){
+  totalBytes+=chunk.length;
+  if(totalBytes>maxLegacyRecordBytes)throw recordBudgetError();
+  const compact=Buffer.allocUnsafe(chunk.length+1);
+  let length=0;
+  for(const byte of chunk){
+   if(!inString&&jsonWhitespace(byte)){pendingSpace=true;continue;}
+   // Preserve separation between tokens so malformed JSON cannot become valid.
+   if(pendingSpace&&previous!==undefined&&!jsonPunctuation(previous)&&!jsonPunctuation(byte))compact[length++]=32;
+   pendingSpace=false;
+   compact[length++]=byte;
+   previous=byte;
+   if(escaped)escaped=false;
+   else if(inString&&byte===92)escaped=true;
+   else if(byte===34)inString=!inString;
+  }
+  compactBytes+=length;
+  if(compactBytes>maxRecordBytes)throw recordBudgetError();
+  if(length)chunks.push(Buffer.from(compact.subarray(0,length)));
+ }
+ return JSON.parse(Buffer.concat(chunks,compactBytes));
+}
 async function unlinkOptional(file){
  try{await fs.unlink(file);}
  catch(error){if(error.code!=='ENOENT')throw error;}
@@ -53,7 +89,18 @@ export class ProjectStore {
   const next=before.catch(()=>{}).then(action);this.pending.set(id,next);
   try{return await next;}finally{if(this.pending.get(id)===next)this.pending.delete(id);}
  }
- async readRecord(name){const file=await this.files.resolve(name);if((await fs.stat(file)).size>IMAGE_LIMITS.projectBytes+4096)throw new Error('工程记录超过48 MB预算');const bytes=await this.files.read(name);if(bytes.length>IMAGE_LIMITS.projectBytes+4096)throw new Error('工程记录超过48 MB预算');return JSON.parse(bytes);}
+ async readRecord(name){
+  const file=await fs.open(await this.files.resolve(name),'r');
+  try{
+   const stat=await file.stat();
+   if(!stat.isFile()||stat.nlink!==1)throw new Error('工程记录文件类型无效');
+   if(stat.size>maxLegacyRecordBytes)throw recordBudgetError();
+   if(stat.size>maxRecordBytes)return await readLegacyRecord(file);
+   const bytes=await file.readFile();
+   if(bytes.length>maxRecordBytes)throw recordBudgetError();
+   return JSON.parse(bytes);
+  }finally{await file.close();}
+ }
  async list(){
   const result=[];
   for(const name of await fs.readdir(this.files.root)){
@@ -87,7 +134,9 @@ export class ProjectStore {
    if(create&&current)throw new Error('工程已经存在');
    if(expectedRevision!==undefined&&expectedRevision!==(current?.revision??0)){const error=new Error('工程已被另一窗口修改，请重新打开或另存');error.code='CONFLICT';throw error;}
    const record={format:'gf2story-storage',revision:(current?.revision??0)+(recovery?0:1),savedAt:new Date().toISOString(),project};
-   await this.files.atomicWrite(id+(recovery?'.recovery.json':'.gf2story.json'),JSON.stringify(record,null,2));
+   const encoded=JSON.stringify(record);
+   if(Buffer.byteLength(encoded)>maxRecordBytes)throw recordBudgetError();
+   await this.files.atomicWrite(id+(recovery?'.recovery.json':'.gf2story.json'),encoded);
    return record;
   });
  }

@@ -6,7 +6,9 @@ An unofficial fan-story editor for Girls’ Frontline 2: Exilium. Arrange dialog
 
 The project is independent of the game's operators and rights holders.
 
-**0.1.50 · Windows x64 · Runs locally**
+**0.1.60 · Windows x64 · Runs locally**
+
+Backgrounds now have localized scene names and can be searched by place, category, or source ID. This release adds hacking data streams, remote communication, and a move-closer effect. Outfits share a default speaker name, and autosave, manual save, and video export work with longer projects.
 
 Use Music → Import local audio to preview a file and apply it to the current line for playback and MP4 export. Imported audio stays in your local workspace.
 

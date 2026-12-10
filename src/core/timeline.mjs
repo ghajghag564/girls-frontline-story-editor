@@ -3,6 +3,7 @@ import {resolveSubtitleSettings} from './subtitle-settings.mjs';
 import {assertProjectBudget,PROJECT_LIMITS} from './project-budget.mjs';
 import {isSpeakingActor} from './speakers.mjs';
 import {cutsceneVideo} from './video.mjs';
+import {dataFlowAt,validateDataFlow} from './scene-effects.mjs';
 
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const finite=(x,label,min=0)=>{if(!Number.isFinite(x)||x<min)throw new Error(`${label}无效`);return x};
@@ -69,6 +70,7 @@ export function compileProject(project,{budgetChecked=false}={}){
   for(const line of scene.entries){
    if(!line.id||ids.has(line.id))throw new Error('条目标识重复或缺失');ids.add(line.id);
    if(typeof line.text!=='string')throw new Error('正文必须是文字');
+   if(line.effects?.dataFlow!==undefined)validateDataFlow(line.effects.dataFlow);
    if(line.kind==='cutscene'){
     const video=cutsceneVideo(line.video),end=time+video.seconds;
     if(end>PROJECT_LIMITS.duration)throw new Error('工程总时长不得超过6小时');
@@ -95,8 +97,10 @@ export function compileProject(project,{budgetChecked=false}={}){
      if(printableCounts)printableCounts[i+1]=printableCounts[i]+Number(chars[i]!=='\n');
     }
    }
-   const previous=structuredClone(stage),previousBackgroundStartedAt=backgroundStartedAt;
-   stage={...stage,...structuredClone(line.stage??{})};
+   // Stage snapshots are read-only. Reuse inherited data, including the full
+   // composition, instead of cloning it for every entry that uses it.
+   const previous=stage,previousBackgroundStartedAt=backgroundStartedAt;
+   if(line.stage)stage={...stage,...structuredClone(line.stage)};
    if(stage.background!==previous.background)backgroundStartedAt=time;
    if(!Array.isArray(stage.actors))throw new Error('人物列表无效');
    if(new Set(stage.actors.map(a=>a.instanceId)).size!==stage.actors.length)throw new Error('人物实例重复');
@@ -146,7 +150,7 @@ export function compileProject(project,{budgetChecked=false}={}){
      speech.starts.set(actor.instanceId,{assetId:actor.assetId,since});
     }
    }
-   entries.push({sceneId:scene.id,speech,line:structuredClone(line),chars,textOffsets,printableCounts,speed,start:time,end:time+duration,transition,previous,stage:structuredClone(stage),expressionTracks,previousExpressionTracks,highlightTracks,previousHighlightTracks,backgroundStartedAt,previousBackgroundStartedAt});
+   entries.push({sceneId:scene.id,speech,line:structuredClone(line),chars,textOffsets,printableCounts,speed,start:time,end:time+duration,transition,previous,stage,expressionTracks,previousExpressionTracks,highlightTracks,previousHighlightTracks,backgroundStartedAt,previousBackgroundStartedAt});
    time+=duration;
   }
  }
@@ -208,6 +212,8 @@ export function stateAt(compiled,time,ratio='16:9'){
  const previous=entry.previous.actors.map(a=>actorLayout(a,ratio,entry.previous.compositions));
  const next=entry.stage.actors.map(a=>actorLayout(a,ratio,entry.stage.compositions));
  const actors=[];
+ let backgroundDefocus=0;
+ const approachProgress=progress*progress*(3-2*progress);
  for(const id of new Set([...previous,...next].map(a=>a.instanceId))){
   const a=previous.find(x=>x.instanceId===id),b=next.find(x=>x.instanceId===id);
   const from=a??{...b,opacity:0},to=b??{...a,opacity:0};
@@ -217,11 +223,22 @@ export function stateAt(compiled,time,ratio='16:9'){
   const highlight=(b?entry.highlightTracks:entry.previousHighlightTracks).get(id);
   result.brightness=highlightAt(highlight,time);
   for(const [k,d] of Object.entries({x:.5,y:1,scale:1,opacity:1}))result[k]=(from[k]??d)+((to[k]??d)-(from[k]??d))*progress;
+  const fromCommunication=Number(from.communication===true),toCommunication=Number(to.communication===true);
+  if(fromCommunication||toCommunication)result.communicationAmount=fromCommunication+(toCommunication-fromCommunication)*progress;
+  const fromApproach=Number(a?.approach===true),toApproach=Number(b?.approach===true);
+  const approachAmount=fromApproach+(toApproach-fromApproach)*approachProgress;
+  if(approachAmount>0){
+   // The close shot moves the portrait toward the viewer around its upper body.
+   result.y+=result.scale*.14*approachAmount;
+   result.scale*=1+.25*approachAmount;
+   backgroundDefocus=Math.max(backgroundDefocus,Math.min(approachAmount,result.opacity));
+  }
   if(result.opacity>0)actors.push(result);
  }
  const elapsed=Math.max(0,time-entry.start-entry.transition);
  const visible=Math.min(entry.chars.length,Math.floor(elapsed*entry.speed+1e-7));
- return {time,camera:cameraAt(entry,time),sceneId:entry.sceneId,lineId:entry.line.id,kind:entry.line.kind,speaker:entry.line.speaker??'',
+ const dataFlow=dataFlowAt(entry,time);
+ return {time,camera:cameraAt(entry,time),...(dataFlow?{dataFlow}:{}),...(backgroundDefocus?{backgroundDefocus}:{}),sceneId:entry.sceneId,lineId:entry.line.id,kind:entry.line.kind,speaker:entry.line.speaker??'',
   text:entry.line.text.slice(0,entry.textOffsets?.[visible]??visible),fullText:entry.line.text,
   visibleGlyphs:entry.printableCounts?.[visible]??visible,complete:visible===entry.chars.length,
   mouthSpeaking:Boolean(entry.speech?.hasWords&&time<entry.end&&!mouthRestAt(entry.speech.pauses,elapsed)),

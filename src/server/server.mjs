@@ -32,7 +32,7 @@ const coreModules = [
  'timeline','project','audio-mixer','stage','project-budget','custom-images','local-audio','speakers','video',
  'rights-notice','project-save-queue','model-renderer','actor-state','eye-blink','story-order',
  'story-interface','subtitle-settings','interface-language','catalog-labels','editor-view',
- 'example-language','starter-example',
+ 'example-language','starter-example','asset-categories','background-labels','scene-effects',
 ];
 const staticFiles = new Map([
  ['/','src/web/index.html'],

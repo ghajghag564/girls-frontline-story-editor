@@ -1,4 +1,5 @@
 import {publicVideo} from './videos.mjs';
+import {backgroundDisplayRecord} from '../core/background-labels.mjs';
 
 function catalogList(rows, label) {
   if (!Array.isArray(rows)) throw new Error(label + '目录必须是数组');
@@ -36,9 +37,9 @@ export function normalizeCatalog(data) {
     throw new Error('本地素材目录缺少有效版本');
   }
   const backgrounds = catalogList(data.backgrounds, '背景').map(row =>
-    fields(row, ['id','name','path','thumbnail','sha256','width','height']));
+    fields(row, ['id','name','sourceName','path','thumbnail','sha256','width','height']));
   const music = catalogList(data.music, '音乐').map(row => ({
-    ...fields(row, ['id','name','path','sha256','sampleRate','channels','samples','duration']),
+    ...fields(row, ['id','name','bank','path','sha256','sampleRate','channels','samples','duration']),
     loop:row.loop && fields(row.loop, ['start','end']),
   }));
   const characters = catalogList(data.characters, '人物').map(row => {
@@ -97,6 +98,6 @@ export function publicCatalog(catalog) {
     ...character,
     textures:textures.map(display),
   }));
-  return {...catalog, backgrounds:catalog.backgrounds.map(display), music:catalog.music.map(display),
+  return {...catalog, backgrounds:catalog.backgrounds.map(item=>display(backgroundDisplayRecord(item))), music:catalog.music.map(display),
     characters,videos:(catalog.videos??[]).map(publicVideo)};
 }

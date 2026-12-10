@@ -139,13 +139,53 @@ export function catalogCharacterNames(character, language) {
   return {name: labels?.name || character.name, styleName: labels?.styleName || character.styleName};
 }
 
+
+// The asset picker keeps the original outfit labels. These roles have separately
+// verified names to use when a costume becomes a speaker.
+const speakerRoles=new Map(Object.entries({
+ Ange:['安洁莉娅','安潔莉婭','Angelia','アンジェリア'],
+ Chiloveig:['奇洛薇格','奇洛薇格','Chiloveig','キロヴィーグ'],
+ Friday:['星期五','星期五','Friday','フライデー'],
+ Groza:['闪电','閃電','Groza','グローザ'],
+ Helen:['海伦','海倫','Helen','ヘレン'],
+ Kalina:['格琳娜','格琳娜','Kalina','カリーナ'],
+ Konny:['柯尼','柯尼','Konny','コニー'],
+ Laibnis:['莱布妮丝','萊布妮絲','Laibnis','ライブニス'],
+ Lenten:['兰汀','蘭汀','Lenten','レンテン'],
+ Lewis:['刘易斯','路易士','Lewis','ルイス'],
+ Liberty:['罗贝蒂','羅貝蒂','Liberty','リバティ'],
+ Lorelei:['罗蕾莱','羅蕾萊','Loreley','ローレライ'],
+ Medquinn:['梅德','梅德','Medquinn','メドクイン'],
+ Nemesis:['纳美西丝','納美西絲','Nemesis','ネメシス'],
+ 'O-201':['指伦娜','指倫娜','O-201 Lenna','O-201 レナ'],
+ Orpheoreon:['欧菲露妮','歐菲露妮','Orpheoreon','オルフェレオン'],
+ Phaetusa:['翡图萨','翡圖薩','Phaetusa','パエトゥーサ'],
+ Sakura:['樱花','櫻花','Sakura','サクラ'],
+ Starvoid:['星渊','星淵','Starvoid','星淵'],
+ Suomi:['索米','索米','Suomi','スオミ'],
+ Ullrid:['乌尔丽德','烏爾麗德','Ullrid','ウルリド'],
+}));
+
+const roleKey=character=>/^CHA_([^_]+)_/.exec(character.resourceId||character.id)?.[1];
+
+export function catalogSpeakerName(character,language){
+ const verified=speakerRoles.get(roleKey(character));
+ const index=Object.hasOwn(columns,language)?columns[language]+1:0;
+ return verified?.[index]??catalogCharacterNames(character,language).name;
+}
+
+export function catalogCharacterGroupKey(character){
+ const key=roleKey(character);
+ return speakerRoles.has(key)?'role:'+key:'name:'+character.name;
+}
+
 export function catalogCharacterSearchText(character) {
   const translations = Object.keys(columns).flatMap(language => {
     const labels = character.displayNames?.[language];
     return [labels?.name, labels?.styleName];
   });
   return [character.name, character.styleName, character.id, character.resourceId, character.sourceName,
-    ...(character.aliases ?? []), ...translations].filter(Boolean).join(" ").normalize("NFKC").toLowerCase();
+    ...(character.aliases ?? []), ...translations, ...(speakerRoles.get(roleKey(character))??[])].filter(Boolean).join(" ").normalize("NFKC").toLowerCase();
 }
 
 export function catalogExpressionName(expression, language) {
