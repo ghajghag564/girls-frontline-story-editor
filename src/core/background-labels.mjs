@@ -467,10 +467,37 @@ function sourceKey(name) {
     .replace(/[^a-z0-9]+/g, '_').replace(/^bg_/, '').replace('_nignt_', '_night_');
 }
 
+// Exact scene names take priority over the generic location and lighting rules.
+const storyScenes = new Map([
+  ["BG_White_NegotiationChamber_Day_02", ["indoor", "谈判室·暖光长桌", "談判室·暖光長桌", "Negotiation room — Warm lighting", "交渉室・暖色の照明"]],
+  ["BG_None_Grifon_04", ["facility", "格里芬基地·雷达车与装甲车", "格里芬基地·雷達車與裝甲車", "Griffin base — Radar and armored vehicles", "グリフィン基地・レーダー車と装甲車"]],
+  ["BG_White_NegotiationChamber_Day_01", ["indoor", "谈判室·金色徽记", "談判室·金色徽記", "Negotiation room — Gold emblem", "交渉室・金色の紋章"]],
+  ["BG_Green_SafeHouse_Day_02", ["ruins", "安全屋·破损的墙壁", "安全屋·破損的牆壁", "Safe house — Breached wall", "セーフハウス・崩れた壁"]],
+  ["BG_None_ElmoPlatform_Day_01", ["vehicle", "艾莫号·露天平台（白天）", "艾莫號·露天平台（白天）", "Elmo — Open deck (Day)", "エルモ号・屋外デッキ（昼）"]],
+  ["BG_None_Jeep_01", ["vehicle", "吉普车·驾驶舱", "吉普車·駕駛艙", "Jeep interior — Front seats", "ジープ・運転席"]],
+  ["BG_Green_SafeHouse_Day_01", ["facility", "安全屋·监控屏幕", "安全屋·監控螢幕", "Safe house — Surveillance screen", "セーフハウス・監視モニター"]],
+  ["BG_White_Rooftop_Night_01", ["urban", "天台·星空泳池（夜晚）", "天臺·星空泳池（夜晚）", "Rooftop pool under the stars (Night)", "屋上プール・星空（夜）"]],
+  ["BG_Green_VillageHouse_Day_01", ["indoor", "乡村木屋·壁炉客厅（白天）", "鄉村木屋·壁爐客廳（白天）", "Village house — Fireplace (Day)", "村の家・暖炉のある居間（昼）"]],
+  ["BG_Green_Village_Day_01", ["urban", "乡村街道·钟楼（白天）", "鄉村街道·鐘樓（白天）", "Village street — Clock tower (Day)", "村の通り・時計塔（昼）"]],
+  ["BG_None_ElmoParty_Day_02", ["vehicle", "艾莫号·派对休息区·玩偶沙发", "艾莫號·派對休息區·玩偶沙發", "Elmo — Party lounge with plush toys", "エルモ号・ぬいぐるみのあるラウンジ"]],
+  ["CG_64_KuroFight_01", ["storyCG", "可露凯·交火", "可露凱·交火", "Klukai — Crossfire", "クルカイ・交戦"]],
+  ["CG_64_KuroFight_02", ["storyCG", "可露凯·交火（蓝光）", "可露凱·交火（藍光）", "Klukai — Crossfire in blue", "クルカイ・交戦（青い光）"]],
+  ["DestroyerCG_01_Show", ["storyCG", "破坏者·登场", "破壞者·登場", "Destroyer — Entrance", "デストロイヤー・登場"]],
+  ["LisbethCG_01_WarmMilkyWay_Male", ["storyCG", "莉丝贝特·星河下的约定（男指挥官）", "莉絲貝特·星河下的約定（男指揮官）", "Lisbeth — Under the stars (Male Commander)", "リズベット・星空の下で（男性指揮官）"]],
+  ["LisbethCG_01_WarmMilkyWay_Female", ["storyCG", "莉丝贝特·星河下的约定（女指挥官）", "莉絲貝特·星河下的約定（女指揮官）", "Lisbeth — Under the stars (Female Commander)", "リズベット・星空の下で（女性指揮官）"]],
+  ["LisbethCG_02_Debate", ["storyCG", "莉丝贝特·会议交锋", "莉絲貝特·會議交鋒", "Lisbeth — The debate", "リズベット・会議室での論戦"]],
+  ["LisbethCG_03_CoffeWay", ["storyCG", "莉丝贝特·夜空下的交谈", "莉絲貝特·夜空下的交談", "Lisbeth — A late-night talk", "リズベット・夜空の下の語らい"]],
+  ["LisbethCG_03_CoffeWay_Hug", ["storyCG", "莉丝贝特·夜空下的拥抱", "莉絲貝特·夜空下的擁抱", "Lisbeth — A late-night embrace", "リズベット・夜空の下の抱擁"]],
+  ["LisbethCG_04_SillyTime", ["storyCG", "莉丝贝特·茶歇闲谈", "莉絲貝特·茶歇閒談", "Lisbeth — Tea break", "リズベット・お茶の時間"]],
+  ["LisbethCG_04_SillyTime_Punch", ["storyCG", "莉丝贝特·茶歇小插曲", "莉絲貝特·茶歇小插曲", "Lisbeth — Tea break interrupted", "リズベット・お茶の時間のハプニング"]],
+]);
+
 function curatedBackground(item) {
   if (!item || item.source === 'custom') return;
   const sourceName = item.sourceName ?? item.name;
   if (typeof sourceName !== 'string') return;
+  const scene = storyScenes.get(sourceName);
+  if (scene) return {category: scene[0], named: scene.slice(1), sourceName};
   const key = sourceKey(sourceName);
   const suffix = key.match(variantSuffix);
   const place = places.get(suffix ? key.slice(0, suffix.index) : key);

@@ -1,21 +1,14 @@
-import {token} from '/bootstrap.mjs';
+import {api} from './api.mjs';
 import {VIDEO_LIMITS, matchesVideoContainer, validVideoMetadata, videoTypes, videoUrl} from '/core/video.mjs';
 import {t, translateMessage} from './i18n.mjs';
 import {releaseVideo, waitForMedia} from './video-frames.mjs';
 import {decodeLocalAudio, uploadLocalAudio} from './audio-import.mjs';
 
-async function uploadVideo(info, file) {
- const response = await fetch('/api/local-video', {
-  method: 'POST',
-  headers: {
-   'x-gf2-token': token, 'content-type': videoTypes[info.format],
-   'x-gf2-video-info': encodeURIComponent(JSON.stringify(info)),
-  },
-  body: file,
+export async function uploadVideo(info, file) {
+ return api('/local-video', {
+  method: 'POST', type: videoTypes[info.format], body: file, fallback: '视频导入失败。',
+  headers: {'x-gf2-video-info': encodeURIComponent(JSON.stringify(info))},
  });
- const result = await response.json();
- if (!response.ok) throw new Error(result.error ?? t('视频导入失败。'));
- return result;
 }
 
 export function setupVideoLibrary({getVideos, onPause, onImport, onAudio}) {

@@ -52,19 +52,27 @@ function fitVideo(ctx,video,w,h){
  const scale=Math.min(w/video.videoWidth,h/video.videoHeight),dw=video.videoWidth*scale,dh=video.videoHeight*scale;
  ctx.drawImage(video,(w-dw)/2,(h-dh)/2,dw,dh);
 }
+const imageBudget=128*1024*1024;
+const decodedBytes=bitmap=>bitmap.width*bitmap.height*4;
 /** Rendering is a pure function of compiled story, time and output size after asset loading. */
 export class StageRenderer {
  constructor(canvas,{imageLoader,actorRenderer,interfaceRenderer,videoFrames}={}){
   this.canvas=canvas;this.context=canvas.getContext('2d',{alpha:false,willReadFrequently:true});this.imageLoader=imageLoader??(async id=>{
    const response=await fetch(`/assets/background/${encodeURIComponent(id)}/full`);if(!response.ok)throw new Error('背景素材无法读取');return createImageBitmap(await response.blob());
   });this.interfaceRenderer=interfaceRenderer??(typeof document!=='undefined'?new StoryInterfaceRenderer():null);this.actorRenderer=actorRenderer;this.images=new Map();this.wrapCache=new Map();
-  this.videoFrames=videoFrames;
+  this.videoFrames=videoFrames;this.imageBytes=0;
  }
  async image(id){
   if(!id)return null;
   if(this.images.has(id)){const value=this.images.get(id);this.images.delete(id);this.images.set(id,value);return value;}
   const bitmap=await this.imageLoader(id);this.images.set(id,bitmap);
-  while(this.images.size>8){const key=this.images.keys().next().value;this.images.get(key).close?.();this.images.delete(key);}
+  this.imageBytes+=decodedBytes(bitmap);
+  // The last two images can be the current crossfade. Never evict either
+  // while composing that frame, even if the active pair exceeds the budget.
+  while(this.images.size>8||(this.imageBytes>imageBudget&&this.images.size>2)){
+   const key=this.images.keys().next().value,oldest=this.images.get(key);
+   this.imageBytes-=decodedBytes(oldest);oldest.close?.();this.images.delete(key);
+  }
   return bitmap;
  }
  async render(compiled,time,{ratio='16:9',hideText=false,showCompleteText=false,watermark={enabled:false,text:''},videoPlaying=false,signal}={}){
@@ -90,8 +98,9 @@ export class StageRenderer {
    previous=await layer(state?.previousBackground,state?.previousBackgroundElapsed);
    next=state?.previousBackground===state?.background?previous:await layer(state?.background,state?.backgroundElapsed);
    if(!theater)await this.interfaceRenderer?.prepare?.(state,hideText);
-   await this.actorRenderer?.prepareFrame?.(state,canvas);
   }
+  // Empty scenes and cutscenes must also retire the previous GPU resources.
+  await this.actorRenderer?.prepareFrame?.(state,canvas);
   ctx.resetTransform();ctx.globalAlpha=1;ctx.filter='none';ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.save();ctx.scale(canvas.width/w,canvas.height/h);
   try{
   if(!state)return null;
@@ -214,5 +223,5 @@ export class StageRenderer {
   const key=ctx.font+'|'+width+'|'+text,cached=this.wrapCache.get(key);if(cached)return cached;
   const lines=wrapText(ctx,text,width);if(this.wrapCache.size>=64)this.wrapCache.clear();this.wrapCache.set(key,lines);return lines;
  }
- dispose(){this.interfaceRenderer?.dispose?.();this.actorRenderer?.dispose?.();this.videoFrames?.dispose();this.defocusSurface=null;for(const image of this.images.values())image.close?.();this.images.clear();this.wrapCache.clear();}
+ dispose(){this.interfaceRenderer?.dispose?.();this.actorRenderer?.dispose?.();this.videoFrames?.dispose();this.defocusSurface=null;for(const image of this.images.values())image.close?.();this.images.clear();this.imageBytes=0;this.wrapCache.clear();}
 }

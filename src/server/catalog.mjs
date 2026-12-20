@@ -51,6 +51,8 @@ export function normalizeCatalog(data) {
       displayNames:normalizeDisplayNames(row.displayNames),
       framing:row.framing && fields(row.framing, ['bounds']),
       eyeBlink:row.eyeBlink && fields(row.eyeBlink, ['enabled','mean','parameterIds']),
+      ...(typeof row.rifleSwitch?.id==='string' && Number.isFinite(row.rifleSwitch.on) && Number.isFinite(row.rifleSwitch.off)
+        ? {rifleSwitch:fields(row.rifleSwitch, ['id','on','off'])} : {}),
       defaultPlacement:row.defaultPlacement && fields(row.defaultPlacement, ['x','y','scale']),
       expressionsComplete:row.expressionsComplete ?? true,
       textures:row.textures.map(t => fields(t, ['index','path','sha256','width','height'])),

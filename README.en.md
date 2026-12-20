@@ -6,7 +6,13 @@ An unofficial fan-story editor for Girls’ Frontline 2: Exilium. Arrange dialog
 
 The project is independent of the game's operators and rights holders.
 
-**0.1.60 · Windows x64 · Runs locally**
+**0.1.80 · Windows x64 · Runs locally**
+
+Move an editable story between Windows and Android with `.gf2story.json` for built-in assets and embedded images. If the story uses local audio or video, choose **Download with local media** on Windows or **Export with local media** on Android. Import the resulting `.gf2story.zip` on the other device without extracting it. The package omits the built-in library. Configure matching asset IDs for this source edition.
+
+Use **Insert entry → Commander** to add an off-screen line. On a single-speaker line, **Set name** updates automatic captions for that character in this project and sets the name for future lines. Clear the field and apply to restore the original name. Find bundled music by its title in any of the four languages, its original name or its ID.
+
+Expression transitions stay within the model’s parameter limits after rounding. New dialogue and narration inherit the previous line’s text speed, hold time and transition. Use the lower-left update button to check GitHub releases manually. If needed, the editor tries Shields.io and Badgen. Only public version information is requested. Projects and media stay on your computer.
 
 Backgrounds now have localized scene names and can be searched by place, category, or source ID. This release adds hacking data streams, remote communication, and a move-closer effect. Outfits share a default speaker name, and autosave, manual save, and video export work with longer projects.
 

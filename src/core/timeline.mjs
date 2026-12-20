@@ -48,7 +48,7 @@ function compileSpeech(chars,speed){
  }
  const endsPaused=Boolean(pending);
  if(pending)finish(Infinity);
- return {hasWords,endsPaused,pauses,starts:new Map()};
+ return {hasWords,endsPaused,pauses};
 }
 function mouthRestAt(pauses,elapsed){
  let lo=0,hi=pauses.length;
@@ -59,7 +59,23 @@ function mouthRestAt(pauses,elapsed){
  return lo<pauses.length&&pauses[lo].start<=elapsed+1e-9;
 }
 
-export function compileProject(project,{budgetChecked=false}={}){
+// Only local, time-independent work belongs here. A different preceding line
+// can change stage inheritance, mouth continuity, music and every absolute time.
+function prepareText(line,speed){
+ const chars=graphemes(line.text);
+ const textOffsets=chars.length===line.text.length?null:new Uint32Array(chars.length+1);
+ const printableCounts=chars.includes('\n')?new Uint32Array(chars.length+1):null;
+ if(textOffsets||printableCounts){
+  for(let i=0;i<chars.length;i++){
+   if(textOffsets)textOffsets[i+1]=textOffsets[i]+chars[i].length;
+   if(printableCounts)printableCounts[i+1]=printableCounts[i]+Number(chars[i]!=='\n');
+  }
+ }
+ const speech=line.kind==='dialogue'?compileSpeech(chars,speed):null;
+ return {chars,textOffsets,printableCounts,speech};
+}
+
+export function compileProject(project,{budgetChecked=false,textCache}={}){
  const subtitleSettings=resolveSubtitleSettings(project?.subtitleSettings);
  if(!budgetChecked)assertProjectBudget(project);
  if(project.formatVersion!==1||!Array.isArray(project.scenes))throw new Error('工程格式不兼容');
@@ -71,36 +87,33 @@ export function compileProject(project,{budgetChecked=false}={}){
    if(!line.id||ids.has(line.id))throw new Error('条目标识重复或缺失');ids.add(line.id);
    if(typeof line.text!=='string')throw new Error('正文必须是文字');
    if(line.effects?.dataFlow!==undefined)validateDataFlow(line.effects.dataFlow);
+   const snapshot=textCache&&Object.isFrozen(line)?line:structuredClone(line);
    if(line.kind==='cutscene'){
-    const video=cutsceneVideo(line.video),end=time+video.seconds;
+    const video=cutsceneVideo(snapshot.video),end=time+video.seconds;
     if(end>PROJECT_LIMITS.duration)throw new Error('工程总时长不得超过6小时');
-    entries.push({sceneId:scene.id,line:structuredClone(line),video,start:time,end,transition:0,previous:stage,stage});
+    entries.push({sceneId:scene.id,line:snapshot,video,start:time,end,transition:0,previous:stage,stage});
     if(video.audioId)voices.push({assetId:video.audioId,start:time,offset:0,volume:1,fadeIn:0,
      loop:false,stopAt:end,stopGain:1,fadeOut:0,cutscene:true});
     time=end;
     continue;
    }
    if(!['dialogue','narration','pause'].includes(line.kind))throw new Error('不支持的演出条目');
-   const chars=graphemes(line.text),speed=finite(line.charactersPerSecond??25,'文字速度',1);
+   const speed=finite(line.charactersPerSecond??25,'文字速度',1);
+   let text=textCache?.get(line);
+   if(!text||text.value!==line.text||text.kind!==line.kind||text.speed!==speed){
+    text={...prepareText(line,speed),value:line.text,kind:line.kind,speed};
+    textCache?.set(line,text);
+   }
+   const {chars,textOffsets,printableCounts}=text;
    const transition=finite(line.transition??.25,'过渡时长'),hold=finite(line.hold??1.5,'停留时长');
    const duration=transition+(line.kind==='pause'?0:chars.length/speed)+hold;
    if(duration<=0)throw new Error('条目时长必须大于零');
    if(time+duration>PROJECT_LIMITS.duration)throw new Error('工程总时长不得超过6小时');
    if(line.effects?.shake){const shake=line.effects.shake;finite(shake.amount,'震动强度');finite(shake.duration,'震动时长',.01);if(shake.amount>.03||shake.duration>10)throw new Error('震动设置超出范围');}
-   // Most lines contain one UTF-16 unit per glyph and no hard breaks. Only
-   // allocate prefix tables when a line needs them for partial text rendering.
-   const textOffsets=chars.length===line.text.length?null:new Uint32Array(chars.length+1);
-   const printableCounts=chars.includes('\n')?new Uint32Array(chars.length+1):null;
-   if(textOffsets||printableCounts){
-    for(let i=0;i<chars.length;i++){
-     if(textOffsets)textOffsets[i+1]=textOffsets[i]+chars[i].length;
-     if(printableCounts)printableCounts[i+1]=printableCounts[i]+Number(chars[i]!=='\n');
-    }
-   }
    // Stage snapshots are read-only. Reuse inherited data, including the full
    // composition, instead of cloning it for every entry that uses it.
    const previous=stage,previousBackgroundStartedAt=backgroundStartedAt;
-   if(line.stage)stage={...stage,...structuredClone(line.stage)};
+   if(snapshot.stage)stage={...stage,...snapshot.stage};
    if(stage.background!==previous.background)backgroundStartedAt=time;
    if(!Array.isArray(stage.actors))throw new Error('人物列表无效');
    if(new Set(stage.actors.map(a=>a.instanceId)).size!==stage.actors.length)throw new Error('人物实例重复');
@@ -139,7 +152,7 @@ export function compileProject(project,{budgetChecked=false}={}){
       fadeIn:finite(music.fadeIn??.5,'音乐淡入'),loop:music.loop??true,stopAt:null,stopGain:0,fadeOut:0});
     }
    }
-   const speech=line.kind==='dialogue'?compileSpeech(chars,speed):null;
+   const speech=text.speech?{...text.speech,starts:new Map()}:null;
    if(speech?.hasWords){
     const prior=entries.at(-1);
     for(const actor of stage.actors){
@@ -150,7 +163,7 @@ export function compileProject(project,{budgetChecked=false}={}){
      speech.starts.set(actor.instanceId,{assetId:actor.assetId,since});
     }
    }
-   entries.push({sceneId:scene.id,speech,line:structuredClone(line),chars,textOffsets,printableCounts,speed,start:time,end:time+duration,transition,previous,stage,expressionTracks,previousExpressionTracks,highlightTracks,previousHighlightTracks,backgroundStartedAt,previousBackgroundStartedAt});
+   entries.push({sceneId:scene.id,speech,line:snapshot,chars,textOffsets,printableCounts,speed,start:time,end:time+duration,transition,previous,stage,expressionTracks,previousExpressionTracks,highlightTracks,previousHighlightTracks,backgroundStartedAt,previousBackgroundStartedAt});
    time+=duration;
   }
  }
@@ -192,11 +205,9 @@ export function cameraAt(entry,time){
  return {x,y,zoom:1+2*amount};
 }
 function actorLayout(a,ratio,compositions){return {...a,...compositions?.[ratio]?.actors?.[a.instanceId]};}
-export function stateAt(compiled,time,ratio='16:9'){
+export function entryAt(compiled,time){
  finite(time,'时间');
- if(ratio!=='16:9')throw new Error('仅支持 16:9 横屏演出');
  if(!compiled.entries.length)return null;
- time=Math.min(time,compiled.duration);
  // First entry ending strictly after time. At the end of the project keep
  // displaying its last entry, just as playback does when the transport stops.
  let first=0,last=compiled.entries.length-1;
@@ -205,7 +216,13 @@ export function stateAt(compiled,time,ratio='16:9'){
   if(time<compiled.entries[middle].end)last=middle;
   else first=middle+1;
  }
- const entry=compiled.entries[first];
+ return compiled.entries[first];
+}
+export function stateAt(compiled,time,ratio='16:9'){
+ if(ratio!=='16:9')throw new Error('仅支持 16:9 横屏演出');
+ const entry=entryAt(compiled,time);
+ if(!entry)return null;
+ time=Math.min(time,compiled.duration);
  if(entry.video)return {time,sceneId:entry.sceneId,lineId:entry.line.id,kind:'cutscene',
   video:entry.video,videoElapsed:time-entry.start,actors:[],complete:true,entry};
  const progress=entry.transition===0?1:clamp((time-entry.start)/entry.transition);

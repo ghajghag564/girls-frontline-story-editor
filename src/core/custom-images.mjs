@@ -46,6 +46,6 @@ export function validateCustomImages(images=[]){
 export function cloneProject(project){const {customImages,...rest}=project;return {...structuredClone(rest),...(customImages?{customImages:customImages.map(i=>({...i,...(i.bounds?{bounds:[...i.bounds]}:{})}))}:{})};}
 export function withProjectImages(catalog,project){
  const images=project.customImages??[];
- const custom=(kind)=>images.filter(i=>i.kind===kind).map(i=>({...i,source:'custom',imageUrl:i.dataUrl,thumbnailUrl:i.dataUrl,...(kind==='actor'?{styleName:'自定义立绘',expressions:[],parameters:[],expressionsComplete:true,nameVerified:true,framing:{bounds:i.bounds??[0,0,1,1],canvasAspect:i.width/i.height}}:{})}));
+ const custom=(kind)=>images.filter(i=>i.kind===kind).map(i=>({...i,source:'custom',imageUrl:i.dataUrl,thumbnailUrl:i.dataUrl,...(kind==='actor'?{styleName:'自定义立绘',resourceId:i.id,expressions:[],parameters:[],expressionsComplete:true,nameVerified:true,framing:{bounds:i.bounds??[0,0,1,1],canvasAspect:i.width/i.height}}:{})}));
  return {...catalog,characters:[...(catalog.characters??[]),...custom('actor')],backgrounds:[...(catalog.backgrounds??[]),...custom('background')]};
 }

@@ -3,8 +3,11 @@ import {cloneProject} from './custom-images.mjs';
 export class ProjectSaveQueue {
  constructor(api){this.api=api;this.pending=Promise.resolve();this.activate();}
  activate(id=null,revision=0){this.session={id,revision};return this.session;}
- save(project,{manual=false}={}){
-  const session=this.session,snapshot=cloneProject(project);
+ save(project,options){return this.saveSnapshot(cloneProject(project),options);}
+ // EditorDocument publishes immutable versions. Each pending write retains
+ // its own version without another copy of the complete actor composition.
+ saveSnapshot(snapshot,{manual=false}={}){
+  const session=this.session;
   const operation=this.pending.catch(()=>{}).then(async()=>{
    const record=session.id
     ?await this.api('/projects/'+session.id,{method:manual?'PUT':'PATCH',body:{project:snapshot,expectedRevision:session.revision}})

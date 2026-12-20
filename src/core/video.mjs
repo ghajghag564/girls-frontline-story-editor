@@ -34,3 +34,15 @@ export function matchesVideoContainer(bytes, format) {
  return format === 'webm' && bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 &&
   bytes[2] === 0xdf && bytes[3] === 0xa3;
 }
+
+// Two decoders can produce different PCM for the same MP4. Keep the original
+// library default and allow an imported cutscene to retain its exact recording.
+export function videoAudioIds(item) {
+ return item?.audioId ? [item.audioId, ...(item.alternateAudioIds ?? [])] : [];
+}
+export function videoAudioLinks(previous, incoming) {
+ const ids = [...new Set([...videoAudioIds(previous), ...videoAudioIds(incoming)])];
+ if (!ids.length) return {};
+ if (ids.length > 64) throw new Error('同一视频关联的原声版本过多');
+ return ids.length === 1 ? {audioId: ids[0]} : {audioId: ids[0], alternateAudioIds: ids.slice(1)};
+}

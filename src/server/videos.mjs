@@ -4,7 +4,7 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {isLocalAudioId} from '../core/local-audio.mjs';
 import {
- VIDEO_LIMITS, isLocalVideoId, matchesVideoContainer, validVideoMetadata, videoTypes,
+ VIDEO_LIMITS, isLocalVideoId, matchesVideoContainer, validVideoMetadata, videoTypes, videoAudioIds, videoAudioLinks,
 } from '../core/video.mjs';
 
 const localDirectory = 'userdata/local-video';
@@ -15,6 +15,12 @@ const validName = name => typeof name === 'string' && name.trim().length > 0 && 
 const validBytes = bytes => Number.isSafeInteger(bytes) && bytes >= 16 && bytes <= VIDEO_LIMITS.maxBytes;
 const recordPath = id => localDirectory + '/' + id + '.json';
 const mediaPath = (id, format) => localDirectory + '/' + id + '.' + format;
+
+function validSoundtracks(record) {
+ const extra = record.alternateAudioIds;
+ if (extra !== undefined && (!record.audioId || !Array.isArray(extra) || extra.length > 63)) return false;
+ return (record.audioId === undefined || isLocalAudioId(record.audioId)) && videoAudioIds(record).every(isLocalAudioId);
+}
 
 function validateRecord(record) {
  if (!isLocalVideoId(record.id) || !validName(record.name) || !Object.hasOwn(videoTypes, record.format) ||
@@ -77,7 +83,7 @@ export class VideoLibrary {
   const path = await this.files.resolve(recordPath(id));
   if ((await fs.stat(path)).size > 16 * 1024) throw fail('视频素材记录无效。', 422);
   const record = validateRecord({...JSON.parse(await fs.readFile(path, 'utf8')), id});
-  if (record.audioId !== undefined && !isLocalAudioId(record.audioId)) throw fail('过场视频原声记录无效。', 422);
+  if (!validSoundtracks(record)) throw fail('过场视频原声记录无效。', 422);
   const media = mediaPath(id, record.format);
   if ((await fs.stat(await this.files.resolve(media))).size !== record.bytes) throw fail('视频文件不完整，请重新导入或恢复素材。', 422);
   return {...record, source: 'local', path: media};
@@ -94,8 +100,8 @@ export class VideoLibrary {
   catch { throw fail('视频素材记录无效。'); }
   if (!info || !validName(info.name) || !validVideoMetadata(info) || !Object.hasOwn(videoTypes, info.format) ||
       request.headers['content-type'] !== videoTypes[info.format]) throw fail('视频格式、分辨率或时长超出范围。', 415);
-  const {name, format, width, height, seconds, audioId} = info;
-  if (audioId !== undefined && (!isLocalAudioId(audioId) || !tracks.some(track => track.id === audioId))) {
+  const {name, format, width, height, seconds} = info;
+  if (!validSoundtracks(info) || videoAudioIds(info).some(key => !tracks.some(track => track.id === key))) {
    throw fail('过场视频原声记录无效。');
   }
   this.importing = true;
@@ -123,10 +129,11 @@ export class VideoLibrary {
 
    const id = 'video_local_' + hash.digest('hex');
    const previous = await this.read(id).catch(() => null);
+   const audio = videoAudioLinks(previous, info);
    const path = await this.files.resolve(mediaPath(id, format));
    await fs.rename(staged, path);
    await this.files.atomicWrite(recordPath(id), JSON.stringify({
-    name: previous?.name ?? name, format, width, height, seconds, audioId: audioId ?? previous?.audioId, bytes, chunks,
+    name: previous?.name ?? name, format, width, height, seconds, ...audio, bytes, chunks,
    }));
    return await this.read(id);
   } catch (error) {

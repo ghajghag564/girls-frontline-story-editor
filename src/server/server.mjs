@@ -1,5 +1,8 @@
-import {IMAGE_LIMITS} from '../core/custom-images.mjs';
 import {verifyProjectImages} from './custom-images.mjs';
+import {validateProject,missingResources} from '../core/project.mjs';
+import {IMAGE_LIMITS} from '../core/custom-images.mjs';
+import {projectRoute} from './project-routes.mjs';
+import {staticFiles,staticMimeTypes} from './web-files.mjs';
 import {localWaveBytes} from '../core/local-audio.mjs';
 import {LocalAudioLibrary} from './local-audio.mjs';
 import {publicVideo,VideoLibrary} from './videos.mjs';
@@ -16,8 +19,8 @@ import {ExportService} from './export-service.mjs';
 import {ModelService} from './model-service.mjs';
 import {ProjectStore} from './project-store.mjs';
 import {loadCatalog,publicCatalog} from './catalog.mjs';
-import {validateProject,missingResources} from '../core/project.mjs';
 import {release,releaseNotesPath} from '../core/release.mjs';
+import {updateConnectSources} from '../core/update-check.mjs';
 import {readAuthorInfo} from './author-info.mjs';
 import {AssetIntegrity} from './asset-integrity.mjs';
 import {AssetRequestBudget} from './asset-request-budget.mjs';
@@ -27,26 +30,6 @@ import {defaultInterfaceLanguage,isInterfaceLanguage} from '../core/interface-la
 import {defaultEditorView,isEditorTheme,isPreviewResolution,readEditorView} from '../core/editor-view.mjs';
 const json=(response,status,data)=>{response.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});response.end(JSON.stringify(data));};
 const publicTrack = ({path, ...track}) => track;
-const webModules = ['app','music','export','image-import','audio-import','tutorial','actors','credits','i18n','translations','video-library','video-frames'];
-const coreModules = [
- 'timeline','project','audio-mixer','stage','project-budget','custom-images','local-audio','speakers','video',
- 'rights-notice','project-save-queue','model-renderer','actor-state','eye-blink','story-order',
- 'story-interface','subtitle-settings','interface-language','catalog-labels','editor-view',
- 'example-language','starter-example','asset-categories','background-labels','scene-effects',
-];
-const staticFiles = new Map([
- ['/','src/web/index.html'],
- ['/style.css','src/web/style.css'],
- ...webModules.map(name=>['/'+name+'.mjs','src/web/'+name+'.mjs']),
- ...coreModules.map(name=>['/core/'+name+'.mjs','src/core/'+name+'.mjs']),
-]);
-const staticMimeTypes = {
- '.html':'text/html; charset=utf-8',
- '.css':'text/css; charset=utf-8',
- '.mjs':'text/javascript; charset=utf-8',
- '.ttf':'font/ttf',
- '.woff2':'font/woff2',
-};
 async function readInterfaceLanguage(files){
  try{
   const preferences=JSON.parse(await files.read('userdata/interface-language.json'));
@@ -222,23 +205,14 @@ export async function startServer(config,{rootId,port=0,onShutdown}={}){
      return json(response,200,await models.describe(modelRoute[1]));
     }
     // Reuse the serialized catalog until local media is imported.
-    if(route==='/api/catalog'&&request.method==='GET'){catalogBody??=JSON.stringify(publicCatalog(catalog));response.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});return response.end(catalogBody);}
-    if(route==='/api/projects'&&request.method==='GET')return json(response,200,await store.list());
-    if(route==='/api/projects'&&request.method==='POST')return json(response,201,await store.create(await readJson(request,IMAGE_LIMITS.projectBytes)));
-    if(route==='/api/projects/check'&&request.method==='POST'){const project=verifyProjectImages(validateProject(await readJson(request,IMAGE_LIMITS.projectBytes)));return json(response,200,{project,missing:missingResources(project,catalog),catalogChanged:project.catalogVersion!==catalog.version});}
-    const match=route.match(/^\/api\/projects\/([\w-]+)(\/download)?$/);
-    if(match){
-     const id=match[1];
-     if(request.method==='DELETE'&&!match[2]){
-      const body=await readJson(request,1024);
-      return json(response,200,await store.delete(id,body));
-     }
-     if(request.method==='GET'){
-      if(match[2]){const saved=await store.open(id);response.setHeader('Content-Disposition',`attachment; filename="${id}.gf2story.json"`);return json(response,200,saved.project);}
-      const saved=await store.openWithRecovery(id);
-      return json(response,200,{...saved,missing:missingResources(saved.project,catalog),catalogChanged:saved.project.catalogVersion!==catalog.version});
-     }
-     if(['PUT','PATCH'].includes(request.method)&&!match[2]){const body=await readJson(request,IMAGE_LIMITS.projectBytes);return json(response,200,await store.save(id,body.project,{expectedRevision:body.expectedRevision,recovery:request.method==='PATCH'}));}
+    if(route==='/api/catalog'&&request.method==='GET'){
+     catalogBody??=JSON.stringify(publicCatalog(catalog));
+     response.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
+     return response.end(catalogBody);
+    }
+    if(route==='/api/projects'||route.startsWith('/api/projects/')){
+     const result=await projectRoute(request,response,url,{store,catalog});
+     if(result)return json(response,result.status,result.data);
     }
     return json(response,404,{error:'接口不存在'});
    }
@@ -274,6 +248,9 @@ export async function startServer(config,{rootId,port=0,onShutdown}={}){
    if(exported){const job=exports.get(exported[1]);if(job.state!=='completed')return json(response,404,{error:'视频尚未完成'});const file=await files.resolve(job.output);response.writeHead(200,{'Content-Type':'video/mp4','Content-Length':(await fs.stat(file)).size,'Content-Disposition':`attachment; filename="${job.id}.mp4"`});if(request.method==='HEAD')return response.end();await pipeline(createReadStream(file),response);return;}
    let relative=staticFiles.get(route)??fontRoutes.get(route),type,expectedHash,localTrack;
    if(relative){
+    // Only the dedicated worker can query the fixed release endpoints.
+    if(route==='/update-worker.mjs')response.setHeader('Content-Security-Policy',
+     "default-src 'none'; script-src 'self'; connect-src "+updateConnectSources+"; base-uri 'none'; frame-ancestors 'none'");
     type=staticMimeTypes[path.extname(relative)];
    }else{
     const character=route.match(/^\/assets\/character\/([a-zA-Z0-9_-]+)\/(thumb|texture-([0-9]+))$/);

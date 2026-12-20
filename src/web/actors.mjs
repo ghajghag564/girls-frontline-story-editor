@@ -1,8 +1,7 @@
 import {t} from './i18n.mjs';
-import {token} from '/bootstrap.mjs';
+import {api} from './api.mjs';
 import {ModelMeshRenderer} from '/core/model-renderer.mjs';
 import {actorParameters,actorTransform} from '/core/actor-state.mjs';
-async function api(route,body){const response=await fetch('/api'+route,{method:body?'POST':'GET',headers:{'x-gf2-token':token,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const data=await response.json();if(!response.ok)throw new Error(data.error??t("人物计算失败"));return data;}
 
 // In the reference the skin catches the blue light while dark costume detail
 // stays dark. As the speaker dims, more of the background shows through.
@@ -54,22 +53,30 @@ function staticPortrait(ctx,image,actor,box,brightness,opacity=1){
 export class ActorRenderer {
  constructor(catalog){this.definitions=new Map(catalog.characters.map(x=>[x.id,x]));this.canvas=document.createElement('canvas');this.snapshots=new Map();this.staticImages=new Map();this.draw=this.draw.bind(this);this.draw.prepareFrame=this.prepareFrame.bind(this);this.draw.dispose=()=>this.dispose();}
  async prepareFrame(state,canvas){
-  this.snapshots.clear();if(!state?.actors.length)return;
-  if(state.actors.some(a=>this.definitions.get(a.assetId)?.source!=='custom'))this.mesh??=new ModelMeshRenderer(this.canvas);
-  if(this.canvas.width!==canvas.width)this.canvas.width=canvas.width;if(this.canvas.height!==canvas.height)this.canvas.height=canvas.height;
-  const activeAssets=new Set(state.actors.map(a=>a.assetId));for(const id of this.mesh?.models.keys()??[])if(!activeAssets.has(id))this.mesh.release(id);
+  this.snapshots.clear();
+  const actors=state?.actors??[],activeAssets=new Set(actors.map(a=>a.assetId));
+  for(const id of this.mesh?.models.keys()??[])if(!activeAssets.has(id))this.mesh.release(id);
   for(const id of this.staticImages.keys())if(!activeAssets.has(id))this.staticImages.delete(id);
+  if(!this.staticImages.size)this.communicationCanvas=null;
+  if(actors.some(a=>this.definitions.get(a.assetId)?.source!=='custom')){
+   this.mesh??=new ModelMeshRenderer(this.canvas);
+   if(this.canvas.width!==canvas.width)this.canvas.width=canvas.width;
+   if(this.canvas.height!==canvas.height)this.canvas.height=canvas.height;
+  }else{
+   this.pixels=null;this.image=null;this.surface=null;this.surfaceContext=null;
+  }
+  if(!actors.length)return;
   const instances=[];
-  for(const actor of state.actors){const definition=this.definitions.get(actor.assetId);if(!definition)throw new Error(t("缺少人物素材：{0}",actor.assetId));
+  for(const actor of actors){const definition=this.definitions.get(actor.assetId);if(!definition)throw new Error(t("缺少人物素材：{0}",actor.assetId));
    if(definition.source==='custom'){if(!this.staticImages.has(actor.assetId)){const image=new Image();image.src=definition.imageUrl;await image.decode();this.staticImages.set(actor.assetId,image);}continue;}
    if(!this.mesh.models.has(actor.assetId)){
-    const description=await api('/models/'+encodeURIComponent(actor.assetId)),textures=[];
+    const description=await api('/models/'+encodeURIComponent(actor.assetId),{fallback:'人物计算失败'}),textures=[];
     for(const texture of definition.textures){const image=new Image();image.src='/assets/character/'+encodeURIComponent(actor.assetId)+'/texture-'+texture.index;await image.decode();textures.push([texture.index,image]);}
     await this.mesh.prepare(actor.assetId,description,textures);
    }
    instances.push({instanceId:actor.instanceId,assetId:actor.assetId,parameters:actorParameters(actor,definition,state)});
   }
-  for(let offset=0;offset<instances.length;offset+=10)for(const snapshot of await api('/models/evaluate',{instances:instances.slice(offset,offset+10)}))this.snapshots.set(snapshot.instanceId,snapshot);
+  for(let offset=0;offset<instances.length;offset+=10)for(const snapshot of await api('/models/evaluate',{method:'POST',body:{instances:instances.slice(offset,offset+10)},fallback:'人物计算失败'}))this.snapshots.set(snapshot.instanceId,snapshot);
  }
  draw(ctx,actor,{w,h,brightness=1,time=0}){
   const definition=this.definitions.get(actor.assetId);

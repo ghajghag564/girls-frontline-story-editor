@@ -44,3 +44,22 @@ test('curated categories reflect the image and locally named backgrounds keep th
  const original='BG_None_ZionBattlefield\u200c_01';
  assert.ok(catalogBackgroundSearchText({id:'zion',name:original}).includes(normalizeBackgroundSearch(original)));
 });
+
+test('new environment labels stay searchable by the source name and respect custom images',()=>{
+ const b={name:'BG_Green_SafeHouse_Day_02',id:'b1'};
+ const row=backgroundDisplayRecord(b);
+ assert.equal(assetCategory('background',row),'ruins');
+ assert.match(catalogBackgroundName(row,'en'),/Safe house/);
+ assert.match(catalogBackgroundSearchText(row),/安全屋/);
+ assert.match(catalogBackgroundSearchText(row),/bg_green_safehouse_day_02/);
+ assert.equal(assetCategory('background',{...b,source:'custom'}),'custom');
+});
+
+test('story CG is distinct from locations in all four languages',()=>{
+ const record=backgroundDisplayRecord({id:'b2',name:'LisbethCG_03_CoffeWay_Hug'});
+ assert.equal(assetCategory('background',record),'storyCG');
+ assert.ok(assetCategoryOptions('background').some(x=>x.value==='storyCG'));
+ for(const [locale,word] of [['zh-CN','拥抱'],['zh-TW','擁抱'],['en','embrace'],['ja','抱擁']]){
+  assert.ok(catalogBackgroundName(record,locale).includes(word));
+ }
+});

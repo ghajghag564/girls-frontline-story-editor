@@ -2,6 +2,7 @@ import {catalogBackgroundCategory} from './background-labels.mjs';
 
 const backgroundRows=[
  ['custom','自定义背景'],
+ ['storyCG','剧情 CG'],
  ['special','特殊场景',/neuralcloud|dataspace|datatunnel|datahole|cyberspace|simulation|dream|memory|vow|^bg_none_gf1_|zion(flesh|godseal|battlefield)?|虚拟|回忆|特殊/],
  ['vehicle','载具与舱室',/motorhome|carriage|railwaycar|cruiseship|warship|gray(ship|vessel)|shipdeck|_deck_|helipad|_landing_|helicopter|heli(system|cabin)|privateplane|elmo|train|drone|vehicl|房车|列车|车厢|飞船|机舱|船舱/],
  ['ruins','废墟与战场',/ruin|wasted|broken|damaged|battlefield|disuse|abandon|wasteland|废墟|战场|荒废/],

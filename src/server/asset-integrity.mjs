@@ -48,6 +48,9 @@ export class AssetIntegrity {
    }finally{await handle.close();}
    if(createHash('sha256').update(bytes).digest('hex')!==expected)throw fail('素材内容校验失败，请恢复该素材：'+relative);
    if(bytes.length<=this.limit){
+    // A concurrent read can already have cached this same file.
+    const concurrent=this.cache.get(key);
+    if(concurrent){this.used-=concurrent.bytes.length;this.cache.delete(key);}
     while(this.used+bytes.length>this.limit&&this.cache.size){const oldest=this.cache.keys().next().value;this.used-=this.cache.get(oldest).bytes.length;this.cache.delete(oldest);}
     this.cache.set(key,{stamp:fingerprint,bytes});this.used+=bytes.length;
    }

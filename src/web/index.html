@@ -1,4 +1,6 @@
-<!doctype html><html lang="zh-CN" data-editor-version="0.1.50" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Girls' Frontline Story Editor</title><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/style.css"></head><body>
+<!doctype html><html lang="zh-CN" data-editor-version="0.1.80" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Girls' Frontline Story Editor</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23f3a35d' d='M0 0h32v24l-8 8H0z'/%3E%3Cpath stroke='%231a170f' stroke-width='4' d='M12 8v16M20 8v16'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/style.css"></head><body>
 <header class="topbar">
  <div class="brand"><span class="mark" aria-hidden="true">Ⅱ</span><h1>追放 · 剧情编辑器</h1></div>
  <nav class="project-commands" aria-label="工程操作">
@@ -8,6 +10,7 @@
     <button id="new-project">新建</button>
     <button id="save-as">另存为</button>
     <button id="download-project">下载工程</button>
+    <button id="download-bundle" hidden>下载工程包（含音视频）</button>
     <button id="delete-current-project" class="danger-quiet" disabled>删除工程</button>
     <div class="menu-divider"></div>
     <button id="exit-editor-top" title="保存当前工程并关闭本地编辑器服务">保存并退出</button>
@@ -34,11 +37,11 @@
   <div class="section-title"><h2 id="outline-label">剧情顺序</h2><button id="add-scene" title="添加场景">＋ 场景</button></div>
   <div id="scene-list"></div>
   <div class="list-actions">
-   <button id="add-line">＋ 下一句</button>
+   <button id="add-line" title="沿用上一句的文字速度、停留和过渡时长">＋ 下一句</button>
    <details class="toolbar-menu new-entry-menu">
     <summary id="new-entry-toggle">插入条目</summary>
     <div class="menu-panel">
-     <button id="add-narration">＋ 旁白</button><button id="add-pause">＋ 停顿</button><button id="add-black">＋ 黑场</button><button id="add-cutscene">＋ 过场视频</button>
+     <button id="add-narration" title="沿用上一句的文字速度、停留和过渡时长">＋ 旁白</button><button id="add-commander" title="插入指挥官的画外台词，不改变在场人物">＋ 指挥官</button><button id="add-pause">＋ 停顿</button><button id="add-black">＋ 黑场</button><button id="add-cutscene">＋ 过场视频</button>
     </div>
    </details>
   </div>
@@ -117,7 +120,8 @@
   <div class="inspector-content">
    <section id="entry-panel" role="tabpanel" aria-labelledby="entry-tab" tabindex="0">
     <div class="entry-fields"><label>条目类型<select id="line-kind"><option value="dialogue">角色台词</option><option value="narration">旁白</option><option value="pause">停顿</option><option value="cutscene">过场视频</option></select></label><label id="speaker-label">显示姓名<input id="speaker" placeholder="可以输入不在画面中的说话人" maxlength="200"></label></div>
-    <div id="entry-text-fields"><label>正文<textarea id="line-text" rows="5" placeholder="写下这一句……" aria-describedby="mouth-punctuation-hint"></textarea></label><p id="mouth-punctuation-hint" class="muted" aria-live="polite" hidden></p><details class="asset-section" open><summary>时长与文字显示</summary><label>文字速度（字／秒）<input id="text-speed" type="number" min="1" max="200" step="any" value="25"></label><div class="two-fields"><label>停留（秒）<input id="hold" type="number" min="0" max="3600" step="0.1" value="1.5"></label><label>过渡（秒）<input id="transition" type="number" min="0" max="60" step="0.1" value="0.25"></label></div></details></div>
+    <div id="speaker-tools" hidden><small>本句单独改名可直接输入</small><button id="set-speaker-name">统一姓名</button></div>
+    <div id="entry-text-fields"><label>正文<textarea id="line-text" rows="5" placeholder="写下这一句……" aria-describedby="mouth-punctuation-hint"></textarea></label><p id="mouth-punctuation-hint" class="muted" aria-live="polite" hidden></p><details class="asset-section" open><summary>时长与文字显示</summary><label>文字速度（字／秒）<input id="text-speed" type="number" min="1" max="200" step="any" value="25"></label><div class="two-fields"><label>停留（秒）<input id="hold" type="number" min="0" max="3600" step="0.01" value="1.5"></label><label>过渡（秒）<input id="transition" type="number" min="0" max="60" step="0.01" value="0.25"></label></div></details></div>
     <div id="cutscene-fields" class="asset-section" hidden>
      <button id="replace-cutscene" class="asset-choice">选择过场视频</button>
      <label id="cutscene-audio-label" class="compact"><input type="checkbox" id="cutscene-audio">播放视频原声</label>
@@ -133,18 +137,46 @@
     <div class="asset-section"><h3>人物</h3><p class="muted">选择造型后可以逐个预览模型表情。</p><div class="row"><button id="add-actor">＋ 人物入场</button><button id="import-actor">导入人物立绘</button><button id="inherit-actors">继承上句人物</button></div><label class="compact"><input id="chorus-enabled" type="checkbox">多人齐声（异口同声）</label><div id="chorus-panel" hidden><p class="muted">勾选同时说这一句的人物。可手动把显示姓名改为“众人”。</p><div id="chorus-actors"></div><p id="chorus-count" role="status" class="muted"></p></div><label id="single-speaker-label">当前发言人物<select id="speaker-actor"><option value="">画外人物／无人高亮</option></select></label><label class="compact"><input id="drag-actor" type="checkbox">在画面中拖动人物</label><select id="stage-actor" aria-label="拖动的人物"></select><div id="actors"></div></div>
    </section>
    <section id="audio-panel" role="tabpanel" aria-labelledby="audio-tab" tabindex="0" hidden>
-    <div class="asset-section"><h3>背景音乐</h3><select id="music-op" aria-label="音乐操作"><option value="inherit">继承上一句</option><option value="play">播放／重新播放</option><option value="stop">停止音乐</option></select><button id="choose-music" class="asset-choice">选择音乐</button><button id="import-audio" hidden>导入本地音频</button><div id="music-options"><label>作品音量<input id="music-volume" type="range" min="0" max="100" value="70"></label><label class="compact"><input id="music-loop" type="checkbox" checked>循环播放</label></div><details><summary>音乐渐变</summary><div class="two-fields"><label>淡入（秒）<input id="fade-in" type="number" min="0" max="60" step="0.1" value="0.5"></label><label>淡出（秒）<input id="fade-out" type="number" min="0" max="60" step="0.1" value="0.5"></label></div></details></div>
+    <div class="asset-section">
+     <h3>背景音乐</h3>
+     <select id="music-op" aria-label="音乐操作">
+      <option value="inherit">继承上一句</option><option value="play">播放／重新播放</option><option value="stop">停止音乐</option>
+     </select>
+     <button id="choose-music" class="asset-choice">选择音乐</button>
+     <button id="import-audio" hidden>导入本地音频</button>
+     <div id="music-options"><label>作品音量<input id="music-volume" type="range" min="0" max="100" value="70"></label><label class="compact"><input id="music-loop" type="checkbox" checked>循环播放</label></div>
+     <details><summary>音乐渐变</summary><div class="two-fields"><label>淡入（秒）<input id="fade-in" type="number" min="0" max="60" step="0.1" value="0.5"></label><label>淡出（秒）<input id="fade-out" type="number" min="0" max="60" step="0.1" value="0.5"></label></div></details>
+    </div>
    </section>
 
   </div>
  </aside>
 </div>
 <footer id="author-credit" aria-label="开发者信息">
- <div class="notice" id="coverage-notice">正在加载本地人物、背景和背景音乐…</div>
+ <div class="notice" id="coverage-notice">
+  <span class="release-label" id="release-label" hidden></span>
+  <button type="button" id="check-update" aria-haspopup="dialog" aria-controls="update-dialog" title="通过 GitHub 或备用来源检查最新正式版" hidden>检查更新</button>
+  <span class="library-summary" id="library-summary">正在加载本地人物、背景和背景音乐…</span>
+  <span id="restart-notice" hidden></span>
+ </div>
  <div class="author-details"><span class="credit-person-name">正在读取作者信息…</span></div>
  <div class="credit-actions"><button id="open-rights-notice">创作须知</button><button id="about-author">开发者信息 <span aria-hidden="true">↗</span></button></div>
 </footer>
-<dialog id="author-dialog" aria-labelledby="author-dialog-title"><div class="author-dialog-head"><div><span class="rights-notice-kicker">GIRLS' FRONTLINE STORY EDITOR</span><h2 id="author-dialog-title">开发者信息</h2><p>源码版使用系统字体和已配置的本地字体。</p></div><button id="close-author" aria-label="关闭开发者信息">关闭</button></div><div id="author-cards"></div><div class="author-dialog-foot"><p id="author-verification"></p><button id="return-from-author">返回编辑</button></div></dialog>
+<dialog id="author-dialog" aria-labelledby="author-dialog-title"><div class="author-dialog-head"><div><span class="rights-notice-kicker">GIRLS' FRONTLINE STORY EDITOR</span><h2 id="author-dialog-title">开发者信息</h2><p>本软件使用 HarmonyOS Sans、Inter 和思源黑体。</p></div><button id="close-author" aria-label="关闭开发者信息">关闭</button></div><div id="author-cards"></div><div class="author-dialog-foot"><p id="author-verification"></p><button id="return-from-author">返回编辑</button></div></dialog>
+<dialog id="update-dialog" aria-labelledby="update-title">
+ <div class="dialog-head"><h2 id="update-title">检查更新</h2><button data-close="update-dialog">返回编辑</button></div>
+ <dl class="update-versions">
+  <div><dt>当前版本</dt><dd id="update-current"></dd></div>
+  <div><dt>GitHub 最新正式版</dt><dd id="update-latest"></dd></div>
+ </dl>
+ <p id="update-status" role="status" aria-live="polite" aria-atomic="true"></p>
+ <p class="muted" id="update-source" hidden></p>
+ <p class="muted">仅查询版本信息，不上传工程或素材，不自动安装更新。</p>
+ <div class="update-actions">
+  <a id="update-release" target="_blank" rel="noopener noreferrer"><span>查看 GitHub 发布页</span> <span aria-hidden="true">↗</span></a>
+  <button type="button" id="retry-update">重新检查</button>
+ </div>
+</dialog>
 <dialog id="rights-notice-dialog" aria-labelledby="rights-notice-title" aria-describedby="rights-notice-subtitle">
  <header class="rights-notice-head">
   <div class="rights-notice-heading">
@@ -178,13 +210,28 @@
   </div>
  </footer>
 </dialog>
-<dialog id="asset-dialog"><div class="dialog-head"><h2 id="asset-title">选择素材</h2><div class="row"><button id="import-audio-from-picker" hidden>导入本地音频</button><button data-close="asset-dialog">关闭</button></div></div><button id="asset-back" hidden>← 返回人物列表</button><div class="asset-search-row"><input id="asset-search" type="search" placeholder="搜索素材名称"><label id="asset-category-filter" hidden>分类<select id="asset-category"></select></label></div><p id="asset-count" class="muted"></p><div id="asset-grid"></div></dialog>
+<dialog id="asset-dialog" aria-labelledby="asset-title">
+ <div class="dialog-head">
+  <h2 id="asset-title">选择素材</h2>
+  <div class="row">
+   <button id="asset-back" hidden>← 返回人物列表</button>
+   <button id="import-audio-from-picker" hidden>导入本地音频</button>
+   <button data-close="asset-dialog">关闭</button>
+  </div>
+ </div>
+ <div class="asset-search-row">
+  <input id="asset-search" type="search" placeholder="搜索素材名称">
+  <label id="asset-category-filter" hidden>分类<select id="asset-category"></select></label>
+ </div>
+ <p id="asset-count" class="muted" role="status"></p>
+ <div id="asset-grid" role="region" aria-labelledby="asset-title" tabindex="0"></div>
+</dialog>
 <dialog id="delete-project-dialog" aria-labelledby="delete-project-title" aria-describedby="delete-project-name delete-project-date delete-project-hint">
  <div class="dialog-head"><h2 id="delete-project-title">删除这个工程？</h2></div>
  <p id="delete-project-name"></p><small id="delete-project-date" class="muted"></small><p id="delete-project-hint"></p>
  <div class="delete-project-actions"><button id="cancel-delete-project" autofocus>取消</button><button id="confirm-delete-project" class="danger-quiet">确认删除</button></div>
 </dialog>
-<dialog id="projects-dialog"><div class="dialog-head"><h2>打开工程</h2><button data-close="projects-dialog">关闭</button></div><label class="file-button">打开 .gf2story.json 文件<input id="import-project" type="file" accept=".json,.gf2story.json"></label><div id="project-list"></div></dialog>
+<dialog id="projects-dialog"><div class="dialog-head"><h2>打开工程</h2><button data-close="projects-dialog">关闭</button></div><label class="file-button">打开工程或工程包<input id="import-project" type="file" accept=".json,.gf2story.json,.zip,.gf2story.zip,application/json,application/zip"></label><div id="project-list"></div></dialog>
 <dialog id="examples-dialog"><div class="dialog-head"><h2>示例作品</h2><button data-close="examples-dialog">返回编辑</button></div><h3 id="example-title"></h3><p id="example-description"></p><p id="example-note" class="muted"></p><p>打开后可直接改台词、选背景和音乐，再保存或导出。每次打开都会创建新的工程副本。</p><p id="example-error" role="status"></p><button id="open-example" class="accent">打开并创作</button></dialog>
 <dialog id="expression-dialog"><div class="dialog-head"><h2 id="expression-title">选择模型表情</h2><button id="close-expressions">返回编辑</button></div><p class="muted">点击预览选择表情。预览使用当前造型的当前模型与表情参数。</p><p id="expression-progress" role="status"></p><div id="expression-grid"></div></dialog>
 <dialog id="subtitle-dialog" aria-labelledby="subtitle-title">
@@ -237,4 +284,12 @@
  </div>
 </dialog>
 <dialog aria-labelledby="tutorial-title" id="tutorial-dialog"><div class="dialog-head"><div><p id="tutorial-progress" class="muted"></p><h2 id="tutorial-title">第一次创作</h2></div><button id="tutorial-later">稍后再看</button></div><div class="tutorial-layout"><nav id="tutorial-tabs" aria-label="教程步骤"></nav><section><p id="tutorial-intro"></p><ol id="tutorial-list"></ol><p id="tutorial-tip" class="tutorial-tip"></p><button id="tutorial-action" class="accent">去操作</button><p class="muted" id="tutorial-return-hint">操作提示在舞台下方，可查看本步或继续下一步。</p></section></div><div class="actions tutorial-actions" id="tutorial-footer"><button id="tutorial-prev">上一步</button><button id="tutorial-next">下一步</button></div></dialog>
+<dialog id="speaker-dialog" aria-labelledby="speaker-dialog-title">
+ <form>
+  <div class="dialog-head"><h2 id="speaker-dialog-title">统一姓名</h2></div>
+  <label>发言姓名<input id="project-speaker-name" maxlength="200" aria-describedby="speaker-scope"></label>
+  <p class="muted" id="speaker-scope"></p>
+  <div class="actions"><button type="button" id="cancel-speaker">取消</button><button type="submit" class="accent">应用</button></div>
+ </form>
+</dialog>
 <dialog id="message-dialog"><div class="dialog-head"><h2 id="message-title">提示</h2></div><p id="message-text"></p><div id="message-actions" class="actions"></div></dialog><div id="toast" role="status" hidden></div><script type="module" src="/app.mjs"></script></body></html>

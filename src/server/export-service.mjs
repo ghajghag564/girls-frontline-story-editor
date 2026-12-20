@@ -5,8 +5,8 @@ import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
 import {SafeDirectory} from './safe-files.mjs';
-import {validateProject,missingResources} from '../core/project.mjs';
-import {compileProject,validateExport} from '../core/timeline.mjs';
+import {compileValidatedProject,missingResources} from '../core/project.mjs';
+import {validateExport} from '../core/timeline.mjs';
 import {LOCAL_AUDIO} from '../core/local-audio.mjs';
 import {mixRange} from '../core/audio-mixer.mjs';
 import {exportSpacePlan,checkExportSpace,relevantVoices,pcmPath} from './export-space.mjs';
@@ -51,7 +51,9 @@ export class ExportService {
  async create(input,settings){
   if([...this.jobs.values()].some(j=>ACTIVE.has(j.state)))throw new Error('已有导出任务，请等待完成或取消');
   if(!this.codecs.length)throw new Error('没有可用的视频编码器');
-  const project=verifyProjectImages(validateProject(input)),compiled=compileProject(project,{budgetChecked:true}),options=validateExport(settings,compiled.duration,this.codecs),missing=missingResources(project,this.catalog);
+  const {project,compiled}=compileValidatedProject(input);
+  verifyProjectImages(project);
+  const options=validateExport(settings,compiled.duration,this.codecs),missing=missingResources(project,this.catalog);
   if(missing.length)throw new Error(`工程缺少 ${missing.length} 项素材，无法导出`);
   const job={id:randomUUID(),settings:options,state:'preparing',completedFrames:0,frameBusy:false,frameHashes:[],createdAt:new Date().toISOString(),abort:new AbortController(),hasMusic:compiled.voices.some(v=>v.start<options.end&&(v.stopAt===null||v.stopAt+v.fadeOut>options.start))};
   this.jobs.set(job.id,job);this.prune();

@@ -5,9 +5,13 @@ import {randomUUID} from 'node:crypto';
 import {constants as bufferLimits} from 'node:buffer';
 import {SafeDirectory} from './safe-files.mjs';
 import {validateProject} from '../core/project.mjs';
+import {PROJECT_LIMITS} from '../core/project-budget.mjs';
 const projectIdPattern=/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/;
 const validId=id=>{if(typeof id!=='string'||!projectIdPattern.test(id))throw new Error('工程编号无效');return id;};
 const recoveryMarker='.deleting-recovery.json';
+const savedSuffix='.gf2story.json';
+const stamp=stat=>[stat.dev,stat.ino,stat.size,stat.ctimeNs,stat.mtimeNs].join(':');
+const summary=record=>({title:record?.project?.title,savedAt:record?.savedAt,revision:record?.revision});
 const maxRecordBytes=IMAGE_LIMITS.projectBytes+4096;
 // Legacy JSON.stringify output has at most MAX_STRING_LENGTH code units.
 // Indentation adds ASCII bytes. Multibyte text is already covered by maxRecordBytes.
@@ -48,6 +52,9 @@ async function unlinkOptional(file){
  catch(error){if(error.code!=='ENOENT')throw error;}
 }
 export class ProjectStore {
+ // Store only scalar metadata. Opening a project always reads the document.
+ // A listing alone never certifies the existing project for an overwrite.
+ #index=new Map();
  constructor(root){this.files=new SafeDirectory(root);this.pending=new Map();}
  async initialize(){
   await this.files.initialize();
@@ -89,39 +96,64 @@ export class ProjectStore {
   const next=before.catch(()=>{}).then(action);this.pending.set(id,next);
   try{return await next;}finally{if(this.pending.get(id)===next)this.pending.delete(id);}
  }
- async readRecord(name){
+ async readRecord(name,{validate=false}={}){
   const file=await fs.open(await this.files.resolve(name),'r');
   try{
-   const stat=await file.stat();
-   if(!stat.isFile()||stat.nlink!==1)throw new Error('工程记录文件类型无效');
+   const stat=await file.stat({bigint:true});
+   if(!stat.isFile()||stat.nlink!==1n)throw new Error('工程记录文件类型无效');
    if(stat.size>maxLegacyRecordBytes)throw recordBudgetError();
-   if(stat.size>maxRecordBytes)return await readLegacyRecord(file);
-   const bytes=await file.readFile();
-   if(bytes.length>maxRecordBytes)throw recordBudgetError();
-   return JSON.parse(bytes);
+   let record;
+   if(stat.size>maxRecordBytes)record=await readLegacyRecord(file);
+   else{
+    const bytes=await file.readFile();
+    if(bytes.length>maxRecordBytes)throw recordBudgetError();
+    record=JSON.parse(bytes);
+   }
+   if(validate)record.project=verifyProjectImages(validateProject(record.project));
+   if(name.endsWith(savedSuffix)){
+    const row=summary(record);
+    if(typeof row.title==='string'&&row.title.length<=PROJECT_LIMITS.title&&typeof row.savedAt==='string'&&
+       row.savedAt.length<=100&&Number.isSafeInteger(row.revision)){
+     this.#index.set(name,{row,stamp:stamp(stat),validated:validate});
+    }
+   }
+   return record;
   }finally{await file.close();}
  }
- async list(){
+ async #metadata(name,validate=false){
+  const cached=this.#index.get(name);
+  if(cached&&(!validate||cached.validated)){
+   const stat=await fs.stat(await this.files.resolve(name),{bigint:true});
+   if(stat.isFile()&&stat.nlink===1n&&stamp(stat)===cached.stamp)return cached.row;
+  }
+  this.#index.delete(name);
+  return summary(await this.readRecord(name,{validate}));
+ }
+ async hasProjects(){return (await this.list({firstOnly:true})).length>0;}
+ async list({firstOnly=false}={}){
   const result=[];
-  for(const name of await fs.readdir(this.files.root)){
-   if(!name.endsWith('.gf2story.json'))continue;
-   const id=name.slice(0,-14);
+  const names=new Set(await fs.readdir(this.files.root));
+  for(const name of this.#index.keys())if(!names.has(name))this.#index.delete(name);
+  for(const name of names){
+   if(!name.endsWith(savedSuffix))continue;
+   const id=name.slice(0,-savedSuffix.length);
    // A damaged or foreign record must not break the whole list: skip it instead.
    try{
     validId(id);
     const row=await this.serial(id,async()=>{
-     const record=await this.readRecord(name);
-     if(!record||typeof record.savedAt!=='string'||typeof record.project?.title!=='string')return null;
-     return {id,title:record.project.title,savedAt:record.savedAt,revision:record.revision,recoveryToken:await this.recoveryToken(id)};
+     const metadata=await this.#metadata(name);
+     if(typeof metadata.savedAt!=='string'||typeof metadata.title!=='string')return null;
+     return {id,...metadata,recoveryToken:await this.recoveryToken(id)};
     });
     if(row)result.push(row);
+    if(row&&firstOnly)return result;
    }catch{}
   }
   return result.sort((a,b)=>b.savedAt.localeCompare(a.savedAt));
  }
  async open(id,{recovery=false}={}){
-  validId(id);const suffix=recovery?'.recovery.json':'.gf2story.json';
-  const record=await this.readRecord(id+suffix);record.project=verifyProjectImages(validateProject(record.project));return record;
+  validId(id);const suffix=recovery?'.recovery.json':savedSuffix;
+  return this.readRecord(id+suffix,{validate:true});
  }
  async create(project){
   const id=randomUUID();const result=await this.save(id,project,{create:true});return {id,...result};
@@ -130,13 +162,14 @@ export class ProjectStore {
   validId(id);const project=verifyProjectImages(validateProject(input));
   return this.serial(id,async()=>{
    let current;
-   try{current=await this.open(id);}catch(error){if(error.code!=='ENOENT'||!create)throw error;}
+   try{current=await this.#metadata(id+savedSuffix,true);}catch(error){if(error.code!=='ENOENT'||!create)throw error;}
    if(create&&current)throw new Error('工程已经存在');
    if(expectedRevision!==undefined&&expectedRevision!==(current?.revision??0)){const error=new Error('工程已被另一窗口修改，请重新打开或另存');error.code='CONFLICT';throw error;}
    const record={format:'gf2story-storage',revision:(current?.revision??0)+(recovery?0:1),savedAt:new Date().toISOString(),project};
    const encoded=JSON.stringify(record);
    if(Buffer.byteLength(encoded)>maxRecordBytes)throw recordBudgetError();
-   await this.files.atomicWrite(id+(recovery?'.recovery.json':'.gf2story.json'),encoded);
+   await this.files.atomicWrite(id+(recovery?'.recovery.json':savedSuffix),encoded);
+   if(!recovery)this.#index.delete(id+savedSuffix);
    return record;
   });
  }
@@ -151,7 +184,7 @@ export class ProjectStore {
     const error=new Error('工程或自动恢复副本已更新，请重新确认删除');error.code='CONFLICT';throw error;
    }
    const savedPath=await this.files.resolve(id+'.gf2story.json');
-   if(token===null){await fs.unlink(savedPath);return {deleted:true};}
+   if(token===null){await fs.unlink(savedPath);this.#index.delete(id+savedSuffix);return {deleted:true};}
    // The saved file is the commit point. Stage the draft first, so a failed
    // unlink can restore it and a restart can finish either side of the commit.
    const draft=await this.files.resolve(id+'.recovery.json');
@@ -159,6 +192,7 @@ export class ProjectStore {
    await fs.rename(draft,marker);
    try{await fs.unlink(savedPath);}
    catch(error){await fs.rename(marker,draft);throw error;}
+   this.#index.delete(id+savedSuffix);
    try{await fs.unlink(marker);}
    catch(error){
     if(error.code!=='ENOENT')return {deleted:true,cleanupPending:true};

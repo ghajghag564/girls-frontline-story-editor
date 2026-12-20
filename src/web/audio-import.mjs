@@ -1,5 +1,5 @@
 import {t, translateMessage} from './i18n.mjs';
-import {token} from '/bootstrap.mjs';
+import {api} from './api.mjs';
 import {LOCAL_AUDIO, encodeLocalWave, validLocalAudioSamples} from '/core/local-audio.mjs';
 
 const supportedExtension = /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i;
@@ -61,18 +61,13 @@ export async function decodeLocalAudio(file) {
 }
 
 export async function uploadLocalAudio(name, wave, {videoOnly = false} = {}) {
-  const response = await fetch('/api/local-audio', {
-    method: 'POST',
+  return api('/local-audio', {
+    method: 'POST', type: 'audio/wav', body: wave, fallback: '音频导入失败。',
     headers: {
-      'x-gf2-token': token, 'content-type': 'audio/wav',
       'x-gf2-audio-name': encodeURIComponent(name),
       ...(videoOnly ? {'x-gf2-audio-use': 'video'} : {}),
     },
-    body: wave,
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? t('音频导入失败。'));
-  return result;
 }
 
 export function setupAudioImport({onPause, onImport}) {

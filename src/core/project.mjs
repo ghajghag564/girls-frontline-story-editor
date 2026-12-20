@@ -1,3 +1,4 @@
+import {videoAudioIds} from './video.mjs';
 import {assertProjectBudget,PROJECT_LIMITS} from './project-budget.mjs';
 import {validateCustomImages,cloneProject,withProjectImages} from './custom-images.mjs';
 import {compileProject,validateExport} from './timeline.mjs';
@@ -10,10 +11,22 @@ function actor(value){
  const a=obj(value,'人物');id(a.instanceId,'人物实例');id(a.assetId,'人物素材');
  if(a.expression!==undefined)id(a.expression,'表情');
  for(const [key,min,max] of [['x',-5,5],['y',-5,5],['scale',.01,10],['opacity',0,1],['layer',-100,100]])if(a[key]!==undefined)num(a[key],key,min,max);
- for(const key of ['flip','blink','mouth','communication','approach'])if(a[key]!==undefined&&typeof a[key]!=='boolean')fail('人物动态开关格式无效');
+ for(const key of ['flip','blink','mouth','communication','approach','showRifle'])if(a[key]!==undefined&&typeof a[key]!=='boolean')fail('人物动态开关格式无效');
 }
 export function validateProject(input){
+ return compileValidatedProject(input).project;
+}
+// Export consumes the timeline already built during validation. Keep a single
+// validation path for imported files, saved records and export requests.
+export function compileValidatedProject(input){
  obj(input,'工程');assertProjectBudget(input);validateCustomImages(input.customImages);const project=cloneProject(input);
+ if(project.speakerNames!==undefined){
+  const names=obj(project.speakerNames,'发言姓名');
+  if(Array.isArray(names)||Object.keys(names).length>PROJECT_LIMITS.entries)fail('发言姓名格式无效');
+  for(const [key,value] of Object.entries(names)){
+   if(!/^(role|name|custom):.+$/u.test(key)||key.length>512||!text(value,'发言姓名',200).trim())fail('发言姓名格式无效');
+  }
+ }
  if(project.formatVersion!==1)fail('不支持的工程版本');
  text(project.title,'作品名称',PROJECT_LIMITS.title);text(project.catalogVersion,'素材版本',100);
  if(!Array.isArray(project.scenes)||project.scenes.length===0)fail('场景数量无效');
@@ -23,6 +36,7 @@ export function validateProject(input){
   if(!Array.isArray(scene.entries))fail('条目列表无效');
   for(const line of scene.entries){
    obj(line,'条目');id(line.id,'条目编号'); // 正文类型及长度已由 assertProjectBudget 检查。
+   if(line.speakerManual!==undefined&&typeof line.speakerManual!=='boolean')fail('发言姓名格式无效');
    if(line.speaker!==undefined)text(line.speaker,'说话人',200);
    if(line.speakerInstanceId!==undefined&&line.speakerInstanceId!==null)id(line.speakerInstanceId,'发言人物');
    if(line.speakerInstanceIds!==undefined){if(!Array.isArray(line.speakerInstanceIds)||line.speakerInstanceIds.length>10||new Set(line.speakerInstanceIds).size!==line.speakerInstanceIds.length)fail('齐声发言人物列表无效');for(const value of line.speakerInstanceIds)id(value,'齐声发言人物');}
@@ -53,13 +67,13 @@ export function validateProject(input){
    if(line.music){obj(line.music,'音乐');if(line.music.assetId!==undefined)id(line.music.assetId,'音乐素材');num(line.music.offset??0,'音乐偏移',0,86400);num(line.music.fadeIn??.5,'音乐淡入',0,60);num(line.music.fadeOut??.5,'音乐淡出',0,60);if(line.music.loop!==undefined&&typeof line.music.loop!=='boolean')fail('音乐循环格式无效');}
   }
  }
- compileProject(project,{budgetChecked:true}); // 输入已在克隆/图片解码前预算；时间线仍检查实际时长。
+ const compiled=compileProject(project,{budgetChecked:true});
  if(project.exportSettings){
   // Accept legacy project data for opening; all new exports use landscape.
   if(project.exportSettings.ratio==='9:16')project.exportSettings.ratio='16:9';
   validateProjectExportSettings(project.exportSettings);
  }
- return project;
+ return {project,compiled};
 }
 export function validateProjectExportSettings(settings){
  obj(settings,'导出设置');
@@ -83,13 +97,13 @@ export function missingResources(project,catalog){
   if(line.kind==='cutscene'){
    const clip=line.video,material=available.get('video:'+clip.assetId);
    check('video',clip.assetId,line.id);
-   if(material&&(Math.abs(material.seconds-clip.seconds)>.05||clip.audioId&&clip.audioId!==material.audioId)){
+   if(material&&(Math.abs(material.seconds-clip.seconds)>.05||clip.audioId&&!videoAudioIds(material).includes(clip.audioId))){
     missing.set('video:'+clip.assetId,{kind:'video',assetId:clip.assetId,lineId:line.id,name:material.name,reason:'视频记录已变更，请重新选择素材。'});
    }
    check('music',clip.audioId,line.id);
    continue;
   }
-  check('background',line.stage?.background,line.id);check('music',line.music?.assetId,line.id);
+  check('background',line.stage?.background,line.id);if(line.music?.op==='play')check('music',line.music.assetId,line.id);
   for(const actor of line.stage?.actors??[]){check('actor',actor.assetId,line.id);const definition=available.get('actor:'+actor.assetId);if(actor.expression&&definition&&!definition.expressions?.some(e=>e.id===actor.expression))missing.set('expression:'+actor.expression,{kind:'expression',assetId:actor.expression,lineId:line.id});}
  }
  return [...missing.values()];

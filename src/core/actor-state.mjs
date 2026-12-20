@@ -63,8 +63,12 @@ export function actorParameters(actor, definition, state) {
   const values = Object.create(null);
   for (const [name, delta] of deltas) {
     const range = parameters.get(name);
+    // The final blend may round past an endpoint shared by consecutive expressions.
     values[name] = clamp(range.default + delta, range.min, range.max);
   }
+  const prop = definition.rifleSwitch;
+  const target = prop && parameters.get(prop.id);
+  if (target) values[prop.id] = clamp(actor.showRifle ? prop.on : prop.off, target.min, target.max);
   const blink = eyeBlinkAt(actor, definition, state.time);
   for (const name of definition.eyeBlink?.parameterIds ?? []) {
     const range = parameters.get(name);
